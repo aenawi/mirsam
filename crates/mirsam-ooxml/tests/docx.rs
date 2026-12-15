@@ -204,7 +204,7 @@ fn word_alignment_is_direction_relative_so_left_is_the_start_edge() {
 }
 
 #[test]
-fn every_jc_value_this_adapter_reads_is_coherent_with_right_to_left() {
+fn no_jc_value_is_a_hard_left_and_the_end_edge_is_the_one_reported() {
     let cases = [
         ("start", Alignment::Start),
         ("left", Alignment::Start),
@@ -220,16 +220,25 @@ fn every_jc_value_this_adapter_reads_is_coherent_with_right_to_left() {
         ("thaiDistribute", Alignment::Distributed),
     ];
     for (value, expected) in cases {
-        let p_pr = format!(r#"<w:pPr><w:jc w:val="{value}"/></w:pPr>"#);
+        let p_pr = format!(r#"<w:pPr><w:bidi/><w:jc w:val="{value}"/></w:pPr>"#);
         let unit = scan_one(&p_pr, ARABIC);
         assert_eq!(
             unit.props.alignment,
             Resolved::Explicit(expected),
             "w:jc w:val={value}"
         );
+        let reported = findings(&[unit]);
         assert!(
-            !findings(&[unit]).contains(&"alignment-incoherent".to_string()),
+            !reported.contains(&"alignment-incoherent".to_string()),
             "w:jc w:val={value} was reported as a hard left, which Word has no spelling for"
+        );
+        // Same note b, the other half: "right is the left side of a
+        // right-to-left paragraph". The direction here is correct, so nothing
+        // but the alignment can be what puts this text on the wrong edge.
+        assert_eq!(
+            reported.contains(&"alignment-end".to_string()),
+            expected == Alignment::End,
+            "w:jc w:val={value}: {reported:?}"
         );
     }
 }

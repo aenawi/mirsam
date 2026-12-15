@@ -111,6 +111,12 @@ anyone chose it.**
    is what M2 retires. `algn="l"` under Arabic is the one that puts the text
    on the edge a reader does not start from.
 
+   **Amended, 2026-12-15, by [ADR 0011](0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).**
+   `Left` is not the only alignment that contradicts. `End` is the same left
+   edge measured from the direction, and the table above leaves it out: an
+   inherited `End` on right-to-left text is reported by `alignment-unset`, as an
+   inherited `Left` is.
+
    This is `ROADMAP.md`'s "done when" and the second half of #8, and it is
    what makes M2 worth shipping: the three RTL-mastered corpus decks must get
    quieter, and `quarterly-report.pptx` must not.

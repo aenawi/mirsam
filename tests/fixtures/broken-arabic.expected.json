@@ -121,13 +121,13 @@
   "changed_parts": {
     "ppt/slides/slide1.xml": [
       "-<a:rPr lang=\"en-US\"/>",
-      "+<a:rPr lang=\"ar-SA\"/>",
+      "+<a:rPr lang=\"ar-AE\"/>",
       "+<a:pPr marR=\"342900\" indent=\"-342900\">",
       "+<a:buChar char=\"•\"/>",
       "+</a:pPr>",
       "-<a:rPr lang=\"en-US\"/>",
       "-<a:t>• بند أول‏",
-      "+<a:rPr lang=\"ar-SA\"/>",
+      "+<a:rPr lang=\"ar-AE\"/>",
       "+<a:t>بند أول",
       "-<a:bodyPr numCol=\"2\"/>",
       "+<a:bodyPr numCol=\"2\" rtlCol=\"1\"/>"
@@ -271,7 +271,7 @@
       "align": true,
       "complex_font": "Dubai",
       "convert_bullets": true,
-      "language": "ar-SA",
+      "language": "ar-AE",
       "strip_tatweel": true
     },
     "output": "broken-arabic.repaired.pptx",
@@ -280,7 +280,7 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "ppt/slides/slide1.xml#p1"
         },
@@ -296,7 +296,7 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "ppt/slides/slide1.xml#p2"
         },

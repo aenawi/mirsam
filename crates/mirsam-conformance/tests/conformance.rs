@@ -2308,7 +2308,8 @@ fn every_refusal_is_one_the_design_intended() {
     // committed here so that a format which quietly stopped expressing
     // something else fails rather than passes.
     let physical = Document::one(Paragraph::of(ARABIC).alignment(Alignment::Left));
-    let relative = Document::one(Paragraph::of(ARABIC).alignment(Alignment::Start));
+    let relative = [Alignment::Start, Alignment::End]
+        .map(|edge| Document::one(Paragraph::of(ARABIC).alignment(edge)));
     let distributed = Document::one(Paragraph::of(ARABIC).alignment(Alignment::Distributed));
     let one_slot_filled = Document::one(Paragraph::of(ARABIC).latin_font("Calibri"));
     let delimited_run = Document::one(Paragraph::of(MIXED).run("Q4", SpanBidi::Plain));
@@ -2336,12 +2337,14 @@ fn every_refusal_is_one_the_design_intended() {
         ["docx"],
         "a physical edge is Word's alone to refuse: its w:jc is direction-relative"
     );
-    assert_eq!(
-        refusing(&relative),
-        ["pptx", "xlsx"],
-        "a direction-relative edge is refused by the two formats whose alignment \
-         names physical edges: a:pPr/@algn and alignment/@horizontal"
-    );
+    for edge in &relative {
+        assert_eq!(
+            refusing(edge),
+            ["pptx", "xlsx"],
+            "a direction-relative edge is refused by the two formats whose alignment \
+             names physical edges: a:pPr/@algn and alignment/@horizontal"
+        );
+    }
     assert_eq!(
         refusing(&distributed),
         ["html"],
@@ -2410,9 +2413,11 @@ fn a_hard_left_edge_under_arabic_is_reported_by_every_format_that_can_state_it()
     // The one asymmetry a user could mistake for missing coverage, so it is
     // asserted rather than left implied: `alignment-incoherent` is structurally
     // silent on Word not because the adapter is thin but because Word has no
-    // way to write the defect. Both formats that *can* write it report it, and
-    // they report the same thing — PowerPoint's `algn="l"` and CSS's
-    // `text-align: left` are the same instruction under Arabic.
+    // way to write a *hard* left. It can still put Arabic on that edge, by the
+    // direction-relative value the next case states. The formats that can write
+    // this one report it, and they report the same thing — PowerPoint's
+    // `algn="l"` and CSS's `text-align: left` are the same instruction under
+    // Arabic.
     let doc = Document::one(Paragraph::correct_arabic().alignment(Alignment::Left));
     let readings = read(&doc);
     assert_eq!(
@@ -2426,6 +2431,86 @@ fn a_hard_left_edge_under_arabic_is_reported_by_every_format_that_can_state_it()
             ["alignment-incoherent"],
             "{}",
             reading.format
+        );
+    }
+}
+
+#[test]
+fn arabic_at_its_end_edge_is_reported_by_every_format_that_can_state_it() {
+    // The same edge of the page as the hard left above, reached by the formats
+    // that measure alignment from the direction. The direction is declared
+    // correctly here, which is the point: nothing else in the paragraph is
+    // wrong, and the text still starts on the side nobody reads it from.
+    let at = |edge| Document::one(Paragraph::correct_arabic().alignment(edge));
+
+    let readings = read(&at(Alignment::End));
+    assert_eq!(
+        readings.iter().map(|r| r.format).collect::<Vec<_>>(),
+        ["docx", "html"],
+        "the formats with a direction-relative end edge"
+    );
+    for reading in &readings {
+        assert_eq!(reading.rules(), ["alignment-end"], "{}", reading.format);
+    }
+
+    // The start edge is the one a right-to-left reader begins at.
+    assert_eq!(agree_among(&at(Alignment::Start)), Vec::<&str>::new());
+}
+
+#[test]
+fn a_wrong_direction_over_an_end_edge_is_reported_as_the_two_defects_it_is() {
+    // Correcting the direction is what moves this text to the other side of the
+    // page, so a report naming the direction alone would send its reader to make
+    // the change that creates the other defect. It goes both ways: Arabic
+    // declared left to right, and mostly English declared right to left.
+    for (text, wrong) in [
+        (ARABIC, Direction::Ltr),
+        (
+            "Revenue for قطاع الطاقة rose in the fourth quarter",
+            Direction::Rtl,
+        ),
+    ] {
+        let doc = Document::one(
+            Paragraph::correct_arabic()
+                .saying(text)
+                .direction(wrong)
+                .alignment(Alignment::End),
+        );
+        assert_eq!(
+            agree_among(&doc),
+            ["alignment-end", "direction-mismatch"],
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chain_that_puts_arabic_at_its_end_edge_is_reported_and_names_itself() {
+    // ADR 0007 applied to the end edge: a style that gets the direction right
+    // and the edge wrong is a default nobody checked against the text, and the
+    // finding says where it came from. A note, as an inherited hard left is —
+    // the paragraph itself never asked for it.
+    let doc = Document::one(
+        Paragraph::of(ARABIC)
+            .language("ar-SA")
+            .complex_font("Dubai"),
+    )
+    .under(Chain::stating(Direction::Rtl).and_alignment(Alignment::End));
+    assert_eq!(agree_among(&doc), ["alignment-unset"]);
+
+    for reading in read(&doc) {
+        let report = Engine::with_default_rules().audit(&reading.units);
+        let finding = &report.diagnostics[0];
+        assert_eq!(finding.severity, Severity::Note, "{}", reading.format);
+        let cited = finding
+            .evidence
+            .inherited_from
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: the finding names no source", reading.format));
+        assert!(
+            reading.parts.iter().any(|part| cited.starts_with(part)),
+            "{}: the finding cites {cited:?}, which names no part the package holds",
+            reading.format,
         );
     }
 }

@@ -81,7 +81,10 @@ DOCX reuses the OOXML package layer; only the vocabulary differs
 - **Landed:** the reader. `mirsam audit report.docx` works, and no line of
   `mirsam-core` changed to make it. `w:jc` turned out to be direction-relative
   in Word whatever the standard says, so `alignment-incoherent` is
-  structurally silent on DOCX — see [`PLAN.md`](PLAN.md) §3.2.
+  structurally silent on DOCX — see [`PLAN.md`](PLAN.md) §3.2. Arabic on the
+  left edge there is `right` under a correct `w:bidi`, which `alignment-end`
+  reports — see
+  [ADR 0011](adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
 - **Landed:** style-chain inheritance (`docDefaults` → style → direct
   formatting), plus the table styles a table and its cells reach — see
   [`PLAN.md`](PLAN.md) §3.3 and §3.4.

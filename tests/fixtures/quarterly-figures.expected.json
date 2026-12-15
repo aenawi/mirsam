@@ -1543,7 +1543,7 @@
       "align": true,
       "complex_font": "Dubai",
       "convert_bullets": true,
-      "language": "ar-SA",
+      "language": "ar-AE",
       "strip_tatweel": true
     },
     "output": "quarterly-figures.repaired.xlsx",
@@ -1688,28 +1688,28 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet1.xml#p1"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet1.xml#p2"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet1.xml#p3"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet1.xml#p4"
         },
@@ -1725,49 +1725,49 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet1.xml#p5"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet1.xml#p7"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet2.xml#p1"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet2.xml#p2"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet2.xml#p3"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet2.xml#p4"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "xl/worksheets/sheet2.xml#p7"
         }

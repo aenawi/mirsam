@@ -61,7 +61,7 @@
       "align": true,
       "complex_font": "Dubai",
       "convert_bullets": true,
-      "language": "ar-SA",
+      "language": "ar-AE",
       "strip_tatweel": true
     },
     "output": "clean.repaired.pptx",

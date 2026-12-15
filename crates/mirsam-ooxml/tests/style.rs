@@ -583,11 +583,11 @@ fn a_table_style_answers_the_paragraphs_in_its_cells_below_their_own_style() {
     // table style's, so an Arabic cell under a right-to-left table style is
     // the design doing its job and is silent.
     let sheet = sheet(
-        "<w:docDefaults><w:pPrDefault><w:pPr><w:jc w:val=\"left\"/></w:pPr>\
+        "<w:docDefaults><w:pPrDefault><w:pPr><w:jc w:val=\"right\"/></w:pPr>\
          </w:pPrDefault></w:docDefaults>\
          <w:style w:type=\"table\" w:styleId=\"ArabicGrid\">\
            <w:tblPr><w:bidiVisual/></w:tblPr>\
-           <w:pPr><w:bidi/><w:jc w:val=\"right\"/></w:pPr></w:style>",
+           <w:pPr><w:bidi/><w:jc w:val=\"left\"/></w:pPr></w:style>",
     );
     let xml = table_document("<w:tblPr><w:tblStyle w:val=\"ArabicGrid\"/></w:tblPr>");
     let units = scan_xml_with(PART, &xml, Some(&sheet)).unwrap();
@@ -600,8 +600,9 @@ fn a_table_style_answers_the_paragraphs_in_its_cells_below_their_own_style() {
     assert_eq!(*direction, Direction::Rtl);
     assert_eq!(origin.property, "style[ArabicGrid]/pPr@bidi");
     // The table style is nearer than `w:docDefaults`, which says the opposite
-    // edge.
-    assert_eq!(*inherited(&cell.props.alignment).0, Alignment::End);
+    // edge — and would be reported if it were the one that answered, since
+    // `right` in a right-to-left paragraph is the left side of the page.
+    assert_eq!(*inherited(&cell.props.alignment).0, Alignment::Start);
     // Nothing about direction is left to report, on the cell or the table.
     let found = findings(&units);
     assert!(

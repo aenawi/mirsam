@@ -125,10 +125,13 @@ pub enum Alignment {
 impl Alignment {
     /// Whether this alignment is coherent with an RTL base direction.
     ///
-    /// A hard `Left` on Arabic body text is the suspicious case; centre,
-    /// justified and direction-relative alignments are all legitimate.
+    /// `Left` and `End` are the two that are not, and they are one placement
+    /// spelled two ways: the end edge of a right-to-left line *is* the left
+    /// one. Following the direction is not enough to be right about it — only
+    /// `Start` is the edge reading begins on. Centre and justify favour
+    /// neither edge.
     pub fn is_rtl_coherent(self) -> bool {
-        !matches!(self, Self::Left)
+        !matches!(self, Self::Left | Self::End)
     }
 }
 

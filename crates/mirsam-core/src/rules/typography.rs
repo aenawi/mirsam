@@ -7,7 +7,7 @@ use crate::script;
 use crate::text::{Bullet, TextUnit};
 
 /// Default locale used when repairing missing language metadata.
-pub const DEFAULT_LOCALE: &str = "ar-SA";
+pub const DEFAULT_LOCALE: &str = "ar-AE";
 
 /// Whether a BCP-47 tag names Arabic: `ar`, `ar-SA`, `ar-Arab-AE`, …
 ///
@@ -257,15 +257,15 @@ mod tests {
         let unit = TextUnit::new("u1", "مرحبا");
         assert_eq!(
             LanguageMissing::default().fix(&unit),
-            Some(Fix::SetLanguage("ar-SA".into()))
+            Some(Fix::SetLanguage("ar-AE".into()))
         );
         let rule = LanguageMissing {
-            locale: "ar-AE".into(),
+            locale: "ar-EG".into(),
         };
-        assert_eq!(rule.fix(&unit), Some(Fix::SetLanguage("ar-AE".into())));
+        assert_eq!(rule.fix(&unit), Some(Fix::SetLanguage("ar-EG".into())));
         // And the configured tag is one the check accepts, so the repair sticks.
         let repaired = unit.with_props(Properties {
-            language: Resolved::Explicit("ar-AE".into()),
+            language: Resolved::Explicit("ar-EG".into()),
             ..Default::default()
         });
         assert!(rule.check(&repaired).is_empty());

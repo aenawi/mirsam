@@ -15,6 +15,20 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Added
 
+- **`alignment-end`.** Right-to-left text aligned to its *end* edge, which is
+  the left one, is reported as a warning. In Word that edge is what `right`
+  means: `w:jc` is measured from the paragraph's own `w:bidi`, so a document
+  that states both "right to left" and "right" reads as correct and is laid out
+  down the left side of the page. Nothing used to report it. CSS's
+  `text-align: end` is the same value and is reported the same way; PowerPoint
+  and Excel name physical edges and cannot state it.
+
+  The repair writes the start edge, and only under `--align`, because a
+  signature placed on the left on purpose is stored as the same value. Where a
+  style states the end edge instead of the paragraph, the finding is an
+  `alignment-unset` note that names the style. The reasoning, and what it costs,
+  is in [ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
+
 - **`mirsam-pdf`, the PDF object layer.** The package layer of a format that is
   not a package: both spellings of the cross-reference table, `/Prev` chains,
   hybrid-reference files, object streams, the general-purpose stream filters,
@@ -602,6 +616,13 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Changed
 
+- **`repair` writes `ar-AE` where it used to write `ar-SA`.** This is the tag
+  that answers `language-missing`, on Arabic text with no language tag or a
+  non-Arabic one, and `--lang` still chooses another. Text already marked with
+  any `ar-*`, `ar-SA` included, is correct and is left alone.
+- **`Alignment::is_rtl_coherent` answers `false` for `End`.** It called every
+  direction-relative alignment legitimate, and the end edge of right-to-left
+  text is the left one.
 - **`--version` carries attribution, and a bare invocation prints help.** The
   long form names the copyright holder, the licence and the repository;
   `-V` stays the bare `mirsam 0.1.0`, so anything parsing it is unaffected. The
@@ -694,6 +715,19 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Fixed
 
+- **`repair` moved text to the other side of the page in Word.** Arabic aligned
+  `right` with no `w:bidi` is on the right edge. Writing the missing direction
+  turned that same `right` into the left edge, and the audit of the repaired
+  copy reported it clean. A mostly English sentence wrongly declared
+  right-to-left was moved the opposite way. The start edge is now written
+  together with the direction wherever the text would otherwise move, whether
+  the paragraph states the alignment itself or takes it from a style. It does
+  not need `--align`, because the text stays where its author put it.
+- **The Word corpus aligned its correct Arabic to the wrong edge.**
+  `quarterly-review-correct.docx`, the document the tool must leave alone,
+  stated `end` on its Arabic paragraphs. It states `start` now, and
+  `quarterly-review.docx` gains the three cases above: the end edge under a
+  correct direction, under a wrong one, and from a style.
 - **`make validate-fixtures` reported a part that was there (#21).**
   `check_container` unquoted a relationship target and then looked for the
   result among the *raw* ZIP item names, so every percent-encoded part looked

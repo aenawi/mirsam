@@ -66,12 +66,26 @@ a theme part instead — `ppt/theme/theme1.xml fontScheme/minorFont/cs@typeface`
 — because a master writes `+mn-cs`, a reference, and the theme is where the
 typeface itself is written.
 
-**`alignment-incoherent` never fires on a `.docx`, and that is correct.**
-Word's `w:jc` is direction-relative whatever the standard says — `left` is the
-start edge of the paragraph, so a Word author has no way to write the hard
-left that rule reports. Arabic starting on the wrong edge in Word is a
-`w:bidi` defect, and `direction-mismatch` / `direction-unset` report it. Do
-not read the rule's silence on Word as coverage that is missing.
+**In Word, `right` on a right-to-left paragraph is the left edge.** `w:jc` is
+direction-relative whatever the standard says: `left` is the paragraph's start
+edge and `right` its end edge. So `<w:bidi/>` with `<w:jc w:val="right"/>` reads
+like correct Arabic and is laid out on the left, and `alignment-end` reports it
+([ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md)).
+The value that puts Arabic on the right is `start`, which Word also spells
+`left`; never write `right` to get there. The same rule covers CSS's
+`text-align: end`. Where a style says so and the paragraph does not, the finding
+is an `alignment-unset` note naming the style.
+
+`alignment-end` is a warning because the placement can be deliberate: a
+signature somebody put on the left of an Arabic letter is stored as the same
+value. Report it as something to look at, not as a proven mistake. Mostly
+English text is reported only beside a direction finding, where correcting the
+direction would move it. A paragraph with no Arabic letters in it, such as a
+table cell holding `30%`, is not judged at all.
+
+**`alignment-incoherent` never fires on a `.docx`, and that is correct.** It
+reports a *hard* left, which Word has no spelling for. Do not read its silence
+on Word as coverage that is missing.
 
 Unit ids are adapter-issued and opaque: `<part>#p<n>` is a paragraph;
 `<part>#tbl<n>` a table, `<part>#cols<n>` a text body laid out in two or more
@@ -342,11 +356,21 @@ fix the adapter cannot express yet — listed, never claimed), and `before` and
 Four repairs need a decision the text cannot supply, so they are off until
 asked: `--font <TYPEFACE>` for `complex-font-missing`, `--convert-bullets`
 for `literal-bullet`, `--strip-tatweel` for `tatweel-padding`, and `--align`
-for `alignment-unset`. A `literal-bullet` finding in `after` with
-`convert_bullets: false` in `options` is not a failed repair; it is one you
-did not request. The same goes for a `tatweel-padding` warning with
-`strip_tatweel: false`, and for an `alignment-unset` note with `align:
-false` — and a note never blocks, so it never changes the exit code.
+for `alignment-unset` and `alignment-end`. A `literal-bullet` finding in
+`after` with `convert_bullets: false` in `options` is not a failed repair; it
+is one you did not request. The same goes for a `tatweel-padding` warning with
+`strip_tatweel: false`, for an `alignment-end` warning with `align: false`, and
+for an `alignment-unset` note with `align: false` — and a note never blocks, so
+it never changes the exit code.
+
+Two alignments are written without `--align`. `alignment-incoherent`'s hard left
+is always repaired. And where text at its end edge is having its direction
+corrected, the start edge is written with the direction, because the direction
+alone would move the text to the other side of the page.
+
+`--lang <TAG>` is the tag `language-missing` writes, `ar-AE` unless told
+otherwise. It goes on Arabic text that has no language tag or a non-Arabic one;
+text already tagged with any `ar-*` is correct and is left alone.
 
 ## Reporting honestly
 

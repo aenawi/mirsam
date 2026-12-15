@@ -25,6 +25,34 @@ pub(super) fn judged_direction(unit: &TextUnit) -> Direction {
     }
 }
 
+/// Whether correcting this paragraph's direction would move it to the other
+/// edge of the page.
+///
+/// The end edge is whichever one the direction makes it: the right while a
+/// paragraph runs left to right, the left once it runs right to left. So text
+/// aligned to it that does not run the way it reads is about to be moved by this
+/// tool's own repair, because `direction-mismatch` or `direction-unset` reports
+/// every such paragraph that has Arabic in it. The alignment rules answer that
+/// by proposing the start edge alongside, which is where the text already is.
+///
+/// `Resolved::effective` here, where [`judged_direction`] refuses it. Who wrote
+/// the direction does not matter to this question; which one the paragraph gets
+/// does, and one nobody stated is left to right.
+fn moves_when_direction_is_corrected(unit: &TextUnit) -> bool {
+    let runs = unit.props.direction.effective().copied();
+    unit.props.alignment.effective() == Some(&Alignment::End)
+        && runs.unwrap_or(Direction::Ltr) != bidi::dominant_direction(&unit.text)
+}
+
+/// How a finding names a reading direction, and which side of the page the end
+/// edge of text read that way is on.
+fn end_edge(reads: Direction) -> (&'static str, &'static str) {
+    match reads {
+        Direction::Rtl => ("right-to-left", "left"),
+        Direction::Ltr => ("left-to-right", "right"),
+    }
+}
+
 /// A value taken from a stand-in ancestor, for the tests below: what matters
 /// to a rule is that it was not written on the unit, not which part said it.
 #[cfg(test)]
@@ -207,12 +235,12 @@ impl Rule for DirectionUnset {
 
 /// A hard left alignment written on right-to-left text.
 ///
-/// Centre, justify and the direction-relative alignments are all legitimate and
-/// are deliberately left alone. So is an *inherited* left alignment, which is
-/// not this rule's finding but `alignment-unset`'s: the severity differs
-/// because writing `algn="l"` on Arabic is a mistake someone made, while
-/// inheriting it is a template default nobody aimed at the text
-/// (ADR 0007 §3).
+/// Centre, justify and the start edge are all legitimate and are deliberately
+/// left alone. The end edge is the same left one under another name, and is
+/// `alignment-end`'s finding. An *inherited* left alignment is
+/// `alignment-unset`'s: the severity differs because writing `algn="l"` on
+/// Arabic is a mistake someone made, while inheriting it is a template default
+/// nobody aimed at the text (ADR 0007 §3).
 pub struct AlignmentIncoherent;
 
 impl Rule for AlignmentIncoherent {
@@ -233,10 +261,7 @@ impl Rule for AlignmentIncoherent {
         }
         // Only a left alignment the author *wrote* is this finding. An
         // inherited one is `alignment-unset`'s, at note severity.
-        let Resolved::Explicit(alignment) = unit.props.alignment else {
-            return Vec::new();
-        };
-        if alignment.is_rtl_coherent() {
+        if unit.props.alignment != Resolved::Explicit(Alignment::Left) {
             return Vec::new();
         }
 
@@ -261,6 +286,99 @@ impl Rule for AlignmentIncoherent {
         // left edge, which is the defect this rule reports, so proposing it
         // would hand back the very alignment being flagged.
         Some(Fix::SetAlignment(Alignment::Start))
+    }
+}
+
+/// Text written to sit at its *end* edge, which for right-to-left text is the
+/// left one.
+///
+/// The placement `alignment-incoherent` reports, arrived at from the opposite
+/// intention, which is why it is a finding of its own. A hard left on Arabic
+/// says left and means it. This one usually means right: Word evaluates
+/// `w:jc w:val="right"` against the paragraph's own direction, so a document
+/// that declares a paragraph right-to-left *and* aligns it right — the obvious
+/// way to ask for the right edge — is laid out on the left.
+///
+/// A warning under every declared direction, because the value is wrong under
+/// every one of them: this text has to run right to left, and once it does its
+/// end edge is the left. What the direction decides is who asks for the repair.
+///
+/// - **It already runs the way it reads.** The text is on the left now, and
+///   moving it is the caller's decision (`RepairOptions::align`). A signature
+///   somebody placed on the left of an Arabic letter is stored as exactly this
+///   value, and nothing in the text tells the two apart.
+/// - **It does not yet.** The direction repair this same audit proposes would
+///   carry the text to the other side of the page. Leaving it where the author
+///   put it is part of making that repair correctly, not a second decision, so
+///   nobody has to ask (ADR 0011 §3).
+///
+/// Left-to-right text is reported in the second case only: an English sentence
+/// with an Arabic name in it, declared right to left, is on the left until its
+/// direction is corrected. One that already runs left to right is right-aligned
+/// English, which is a design and none of this tool's business.
+pub struct AlignmentEnd {
+    /// Whether the caller asked for alignment repairs.
+    pub align: bool,
+}
+
+impl Rule for AlignmentEnd {
+    fn id(&self) -> RuleId {
+        RuleId("alignment-end")
+    }
+
+    fn description(&self) -> &'static str {
+        "Text is aligned to its end edge, which for right-to-left text is the left one"
+    }
+
+    fn check(&self, unit: &TextUnit) -> Vec<Diagnostic> {
+        // Only an end edge the author *wrote*. An inherited one is
+        // `alignment-unset`'s, at note severity, as an inherited left is.
+        if !script::has_arabic(&unit.text)
+            || unit.props.alignment != Resolved::Explicit(Alignment::End)
+        {
+            return Vec::new();
+        }
+        let reads = bidi::dominant_direction(&unit.text);
+        let (reading, end) = end_edge(reads);
+
+        // Which edge the text is on today is claimed only where the direction
+        // is known. An unset one is laid out left to right by Word and by the
+        // first strong letter under HTML's `dir="auto"`, and both arrive here
+        // as `Unset`.
+        let message = if moves_when_direction_is_corrected(unit) {
+            format!(
+                "{reading} text is aligned to its end edge; once its direction is declared \
+                 correctly, that is the {end} edge and not the one a {reading} reader starts from"
+            )
+        } else if reads == Direction::Rtl {
+            format!(
+                "{reading} text is aligned to its end edge, which is the {end} one; a {reading} \
+                 reader starts from the other"
+            )
+        } else {
+            return Vec::new();
+        };
+        // A mechanical repair exists whether or not this run opts into it,
+        // which is what `fixable` reports.
+        vec![
+            Diagnostic::new(
+                self.id(),
+                Severity::Warning,
+                &unit.id,
+                &unit.location,
+                message,
+            )
+            .with_evidence(Evidence {
+                logical: Some(unit.text.clone()),
+                ..Default::default()
+            })
+            .fixable(),
+        ]
+    }
+
+    fn fix(&self, unit: &TextUnit) -> Option<Fix> {
+        (self.align || moves_when_direction_is_corrected(unit))
+            .then_some(Fix::SetAlignment(Alignment::Start))
     }
 }
 
@@ -349,7 +467,8 @@ impl Rule for InsetPhysical {
 /// `alignment-incoherent` reports when it is written on the paragraph. Where
 /// the chain supplies `algn="l"`, the reader really does start on the edge
 /// they do not read from, and that is reported for the same reason: an
-/// inherited default is not the author's choice (ADR 0007 §1).
+/// inherited default is not the author's choice (ADR 0007 §1). An inherited
+/// *end* edge is that same left one, and is reported with it.
 ///
 /// A centred or right-aligned inherited value is silent. A layout that centres
 /// a title has made a design decision that reads correctly in either
@@ -358,7 +477,9 @@ impl Rule for InsetPhysical {
 /// right edge.
 ///
 /// A note either way: it never blocks, and it is repaired only when the caller
-/// asks with `RepairOptions::align`.
+/// asks with `RepairOptions::align`. The one exception is `alignment-end`'s: an
+/// inherited end edge on a paragraph whose direction is about to be corrected is
+/// answered along with the direction, so the text stays where it was.
 pub struct AlignmentUnset {
     /// Whether the caller asked for the repair.
     pub align: bool,
@@ -374,54 +495,54 @@ impl Rule for AlignmentUnset {
     }
 
     fn check(&self, unit: &TextUnit) -> Vec<Diagnostic> {
-        if !script::has_arabic(&unit.text)
-            || bidi::dominant_direction(&unit.text) != Direction::Rtl
-            // An alignment the author wrote is `alignment-incoherent`'s business.
-            || unit.props.alignment.is_explicit()
-        {
+        // An alignment the author wrote is `alignment-incoherent`'s business,
+        // or `alignment-end`'s.
+        if !script::has_arabic(&unit.text) || unit.props.alignment.is_explicit() {
             return Vec::new();
         }
-        // Only a hard `Left` contradicts right-to-left text; centre, justify
-        // and the direction-relative alignments all read correctly.
-        if unit
-            .props
-            .alignment
-            .effective()
-            .is_some_and(|a| a.is_rtl_coherent())
-        {
+        // Left-to-right text only in `alignment-end`'s second case: an end edge
+        // that its direction repair is about to put on the other side.
+        let reads = bidi::dominant_direction(&unit.text);
+        if reads != Direction::Rtl && !moves_when_direction_is_corrected(unit) {
             return Vec::new();
         }
-
-        let (message, inherited_from) = match unit.props.alignment.origin() {
-            Some(origin) => (
-                "no alignment of its own; the alignment it inherits is left, \
-                 the edge a right-to-left reader does not start from",
-                Some(origin.to_string()),
-            ),
-            None => (
-                "no alignment declared; a left-to-right layout places this on the left edge",
-                None,
-            ),
+        // `Left` and `End` contradict right-to-left text, being the same edge
+        // of it; centre, justify, `Right` and `Start` all read correctly.
+        let message = match unit.props.alignment.effective() {
+            Some(inherited) if inherited.is_rtl_coherent() => return Vec::new(),
+            Some(Alignment::End) => {
+                let (reading, end) = end_edge(reads);
+                format!(
+                    "no alignment of its own; the alignment it inherits is the end edge, which \
+                     in a {reading} paragraph is the {end} one"
+                )
+            }
+            Some(_) => "no alignment of its own; the alignment it inherits is left, \
+                 the edge a right-to-left reader does not start from"
+                .to_string(),
+            None => "no alignment declared; a left-to-right layout places this on the left edge"
+                .to_string(),
         };
         let diagnostic =
             Diagnostic::new(self.id(), Severity::Note, &unit.id, &unit.location, message)
                 .with_evidence(Evidence {
                     logical: Some(unit.text.clone()),
-                    inherited_from,
+                    inherited_from: unit.props.alignment.origin().map(Origin::to_string),
                     ..Default::default()
                 });
-        vec![if self.align {
+        vec![if self.fix(unit).is_some() {
             diagnostic.fixable()
         } else {
             diagnostic
         }]
     }
 
-    fn fix(&self, _unit: &TextUnit) -> Option<Fix> {
+    fn fix(&self, unit: &TextUnit) -> Option<Fix> {
         // `Start`, for the same reason as `alignment-incoherent`: the right
         // edge in RTL, and still correct if the paragraph is ever re-used
         // left-to-right.
-        self.align.then_some(Fix::SetAlignment(Alignment::Start))
+        (self.align || moves_when_direction_is_corrected(unit))
+            .then_some(Fix::SetAlignment(Alignment::Start))
     }
 }
 
@@ -1065,6 +1186,340 @@ mod direction_tier_tests {
 }
 
 #[cfg(test)]
+mod alignment_end_tests {
+    use super::*;
+    use crate::rules::{Engine, RepairOptions};
+    use crate::text::Properties;
+
+    const ARABIC: &str = "ارتفع الأداء في الربع الرابع";
+    /// Opens with a Latin acronym, so its auto-detected direction is the wrong
+    /// one and `direction-mismatch` reports it where `direction-unset` would.
+    const ACRONYM_FIRST: &str = "GPS يعتمد عليه النظام في تتبّع الشحنات";
+    const ENGLISH: &str = "Performance rose in the fourth quarter";
+    /// Reads left to right, with enough Arabic in it to be judged at all.
+    const ENGLISH_WITH_ARABIC: &str = "Revenue for قطاع الطاقة rose in the fourth quarter";
+    /// The same, opening on the Arabic: auto-detection gets this one wrong too.
+    const ARABIC_FIRST: &str = "قطاع الطاقة revenue rose in the fourth quarter";
+
+    fn unit(
+        text: &str,
+        direction: Resolved<Direction>,
+        alignment: Resolved<Alignment>,
+    ) -> TextUnit {
+        TextUnit::new("u1", text).with_props(Properties {
+            direction,
+            alignment,
+            ..Default::default()
+        })
+    }
+
+    fn end(direction: Resolved<Direction>) -> TextUnit {
+        unit(ARABIC, direction, Resolved::Explicit(Alignment::End))
+    }
+
+    fn already_rtl() -> [Resolved<Direction>; 2] {
+        [
+            Resolved::Explicit(Direction::Rtl),
+            inherited(Direction::Rtl),
+        ]
+    }
+
+    fn not_yet_rtl() -> [Resolved<Direction>; 3] {
+        [
+            Resolved::Unset,
+            inherited(Direction::Ltr),
+            Resolved::Explicit(Direction::Ltr),
+        ]
+    }
+
+    /// Text beside every direction that is not the one it reads.
+    fn running_the_wrong_way() -> Vec<(&'static str, Resolved<Direction>)> {
+        let mut found = Vec::new();
+        for text in [ARABIC, ACRONYM_FIRST] {
+            found.extend(not_yet_rtl().map(|direction| (text, direction)));
+        }
+        for text in [ENGLISH_WITH_ARABIC, ARABIC_FIRST] {
+            found.extend(already_rtl().map(|direction| (text, direction)));
+        }
+        found
+    }
+
+    /// What the default engine would do to one unit, unasked.
+    fn unasked(unit: &TextUnit) -> Vec<Fix> {
+        Engine::with_default_rules()
+            .plan(std::slice::from_ref(unit))
+            .into_iter()
+            .map(|repair| repair.fix)
+            .collect()
+    }
+
+    /// The unit as those repairs leave it.
+    fn repaired(unit: &TextUnit) -> TextUnit {
+        let mut repaired = unit.clone();
+        for fix in unasked(unit) {
+            match fix {
+                Fix::SetDirection(to) => repaired.props.direction = Resolved::Explicit(to),
+                Fix::SetAlignment(to) => repaired.props.alignment = Resolved::Explicit(to),
+                _ => {}
+            }
+        }
+        repaired
+    }
+
+    /// The side of the page a unit is laid out on, where nothing declared means
+    /// left to right and the start edge. `None` where it favours neither.
+    fn side(unit: &TextUnit) -> Option<Alignment> {
+        let rtl = unit.props.direction.effective() == Some(&Direction::Rtl);
+        match unit
+            .props
+            .alignment
+            .effective()
+            .unwrap_or(&Alignment::Start)
+        {
+            Alignment::Start if rtl => Some(Alignment::Right),
+            Alignment::Start => Some(Alignment::Left),
+            Alignment::End if rtl => Some(Alignment::Left),
+            Alignment::End => Some(Alignment::Right),
+            Alignment::Left => Some(Alignment::Left),
+            Alignment::Right => Some(Alignment::Right),
+            Alignment::Center | Alignment::Justify | Alignment::Distributed => None,
+        }
+    }
+
+    #[test]
+    fn right_to_left_text_at_its_end_edge_is_a_warning_whatever_is_declared() {
+        for direction in already_rtl().into_iter().chain(not_yet_rtl()) {
+            let found = AlignmentEnd { align: false }.check(&end(direction.clone()));
+            assert_eq!(found.len(), 1, "{direction:?}: {found:#?}");
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert!(found[0].fixable, "{direction:?}");
+            assert_eq!(found[0].evidence.logical.as_deref(), Some(ARABIC));
+            // Written on the paragraph, so there is no other part to name.
+            assert_eq!(found[0].evidence.inherited_from, None);
+        }
+    }
+
+    #[test]
+    fn the_text_is_said_to_be_on_the_left_only_where_it_is() {
+        for direction in already_rtl() {
+            let found = AlignmentEnd { align: false }.check(&end(direction.clone()));
+            assert!(
+                found[0].message.contains("which is the left one"),
+                "{direction:?}: {found:#?}"
+            );
+        }
+        // A left-to-right paragraph has its end edge on the right, which is
+        // where this text sits until the direction is corrected.
+        for direction in not_yet_rtl() {
+            let found = AlignmentEnd { align: false }.check(&end(direction.clone()));
+            assert!(
+                found[0]
+                    .message
+                    .contains("once its direction is declared correctly"),
+                "{direction:?}: {found:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn moving_text_that_already_runs_right_to_left_is_the_callers_decision() {
+        // The stored value for a signature placed on the left on purpose and
+        // for a generator's mistake is the same one, so an unasked repair would
+        // move both.
+        for direction in already_rtl() {
+            let u = end(direction);
+            assert_eq!(AlignmentEnd { align: false }.fix(&u), None, "{u:#?}");
+            assert_eq!(
+                AlignmentEnd { align: true }.fix(&u),
+                Some(Fix::SetAlignment(Alignment::Start)),
+                "{u:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn correcting_the_direction_never_carries_the_text_to_the_other_edge() {
+        // The end edge changes sides with the direction, so writing a direction
+        // and nothing else over one moves the text: Arabic from the right to the
+        // left, and a mostly English sentence from the left to the right. That
+        // is this tool creating the defect it reports. So the start edge is
+        // written with it, whether the paragraph said `End` itself or got it
+        // from a style.
+        for (text, direction) in running_the_wrong_way() {
+            for alignment in [
+                Resolved::Explicit(Alignment::End),
+                inherited(Alignment::End),
+            ] {
+                let u = unit(text, direction.clone(), alignment);
+                let fixes = unasked(&u);
+                let reads = bidi::dominant_direction(text);
+                assert!(
+                    fixes.contains(&Fix::SetDirection(reads)),
+                    "{u:#?}\n{fixes:?}"
+                );
+                assert!(
+                    fixes.contains(&Fix::SetAlignment(Alignment::Start)),
+                    "{u:#?}\n{fixes:?}"
+                );
+                assert_eq!(side(&repaired(&u)), side(&u), "{u:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_unasked_repair_moves_text_off_the_edge_its_reader_starts_from() {
+        // The same claim with nothing left out: every direction and every
+        // alignment, stated and inherited, under text that reads each way.
+        let directions = || already_rtl().into_iter().chain(not_yet_rtl());
+        let alignments = || {
+            [
+                Alignment::Start,
+                Alignment::End,
+                Alignment::Left,
+                Alignment::Right,
+                Alignment::Center,
+                Alignment::Justify,
+                Alignment::Distributed,
+            ]
+            .into_iter()
+            .flat_map(|a| [Resolved::Explicit(a), inherited(a)])
+            .chain([Resolved::Unset])
+        };
+        for text in [ARABIC, ACRONYM_FIRST, ENGLISH_WITH_ARABIC, ARABIC_FIRST] {
+            let start = match bidi::dominant_direction(text) {
+                Direction::Rtl => Alignment::Right,
+                Direction::Ltr => Alignment::Left,
+            };
+            for direction in directions() {
+                for alignment in alignments() {
+                    let u = unit(text, direction.clone(), alignment);
+                    if side(&u) == Some(start) {
+                        assert_eq!(side(&repaired(&u)), Some(start), "{u:#?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_other_alignment_is_written_unasked() {
+        // The other half of the property above: an alignment goes along with a
+        // direction only where the direction would otherwise move the text. A
+        // hard left is not in the list because `alignment-incoherent` repairs
+        // it whether or not the direction changes.
+        for text in [ARABIC, ENGLISH_WITH_ARABIC] {
+            for direction in already_rtl().into_iter().chain(not_yet_rtl()) {
+                for alignment in [
+                    Resolved::Unset,
+                    Resolved::Explicit(Alignment::Start),
+                    Resolved::Explicit(Alignment::Right),
+                    Resolved::Explicit(Alignment::Center),
+                    Resolved::Explicit(Alignment::Justify),
+                    inherited(Alignment::Left),
+                    inherited(Alignment::Center),
+                ] {
+                    let u = unit(text, direction.clone(), alignment);
+                    let fixes = unasked(&u);
+                    assert!(
+                        !fixes.iter().any(|f| matches!(f, Fix::SetAlignment(_))),
+                        "{u:#?}\n{fixes:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_other_alignment_is_another_rules_finding_or_none() {
+        for alignment in [
+            Resolved::Unset,
+            Resolved::Explicit(Alignment::Start),
+            Resolved::Explicit(Alignment::Left), // alignment-incoherent's
+            Resolved::Explicit(Alignment::Right),
+            Resolved::Explicit(Alignment::Center),
+            Resolved::Explicit(Alignment::Justify),
+            Resolved::Explicit(Alignment::Distributed),
+            inherited(Alignment::End), // alignment-unset's
+        ] {
+            let u = unit(ARABIC, Resolved::Explicit(Direction::Rtl), alignment);
+            assert!(AlignmentEnd { align: true }.check(&u).is_empty(), "{u:#?}");
+        }
+        // And no unit is ever reported by both of them.
+        let both = end(Resolved::Explicit(Direction::Rtl));
+        assert!(AlignmentIncoherent.check(&both).is_empty());
+    }
+
+    #[test]
+    fn left_to_right_text_at_its_end_edge_is_where_somebody_put_it() {
+        // Right-aligned English is a design. So is English with an Arabic name
+        // in it: mostly left-to-right is what decides.
+        for text in [ENGLISH, ENGLISH_WITH_ARABIC] {
+            for direction in not_yet_rtl() {
+                let u = unit(text, direction, Resolved::Explicit(Alignment::End));
+                assert!(AlignmentEnd { align: true }.check(&u).is_empty(), "{u:#?}");
+            }
+        }
+        // And text with no Arabic in it is not judged whatever it declares.
+        let u = unit(
+            ENGLISH,
+            Resolved::Explicit(Direction::Rtl),
+            Resolved::Explicit(Alignment::End),
+        );
+        assert!(AlignmentEnd { align: true }.check(&u).is_empty(), "{u:#?}");
+    }
+
+    #[test]
+    fn left_to_right_text_is_reported_where_correcting_its_direction_would_move_it() {
+        // Declared right to left, so its end edge is the left one: where it
+        // belongs, until the direction is corrected and that edge becomes the
+        // right. The finding names the side it would end up on.
+        for direction in already_rtl() {
+            let u = unit(
+                ENGLISH_WITH_ARABIC,
+                direction.clone(),
+                Resolved::Explicit(Alignment::End),
+            );
+            let found = AlignmentEnd { align: false }.check(&u);
+            assert_eq!(found.len(), 1, "{direction:?}: {found:#?}");
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert!(
+                found[0].message.contains("that is the right edge"),
+                "{found:#?}"
+            );
+
+            let u = unit(ENGLISH_WITH_ARABIC, direction, inherited(Alignment::End));
+            let found = AlignmentUnset { align: false }.check(&u);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert_eq!(found[0].severity, Severity::Note);
+            assert!(found[0].fixable, "{found:#?}");
+            assert!(found[0].message.contains("is the right one"), "{found:#?}");
+            assert!(found[0].evidence.inherited_from.is_some(), "{found:#?}");
+        }
+    }
+
+    #[test]
+    fn the_repaired_paragraph_is_not_reported_again() {
+        let engine = Engine::with_options(&RepairOptions {
+            align: true,
+            ..Default::default()
+        });
+        let repaired = unit(
+            ARABIC,
+            Resolved::Explicit(Direction::Rtl),
+            Resolved::Explicit(Alignment::Start),
+        );
+        let rules: Vec<_> = engine
+            .audit(&[repaired])
+            .diagnostics
+            .iter()
+            .map(|d| d.rule.0)
+            .collect();
+        // The unit carries no language tag and nothing here is about one.
+        assert_eq!(rules, ["language-missing"]);
+    }
+}
+
+#[cfg(test)]
 mod alignment_unset_tests {
     use super::*;
     use crate::text::Properties;
@@ -1098,6 +1553,7 @@ mod alignment_unset_tests {
         for alignment in [
             Resolved::Explicit(Alignment::Center),
             Resolved::Explicit(Alignment::Left), // alignment-incoherent's
+            Resolved::Explicit(Alignment::End),  // alignment-end's
         ] {
             assert!(
                 rule.check(&unit("التقرير الفصلي", alignment.clone()))
@@ -1151,6 +1607,36 @@ mod alignment_unset_tests {
     }
 
     #[test]
+    fn an_inherited_end_alignment_is_the_same_left_edge_and_is_reported_like_it() {
+        // A named style stating the end edge leaves every Arabic paragraph
+        // under it on the left. Being direction-relative does not make it a
+        // design that reads correctly.
+        let u = TextUnit::new("u1", "التقرير الفصلي").with_props(Properties {
+            direction: Resolved::Explicit(Direction::Rtl),
+            alignment: inherited(Alignment::End),
+            ..Default::default()
+        });
+        for align in [false, true] {
+            let rule = AlignmentUnset { align };
+            let found = rule.check(&u);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert_eq!(found[0].severity, Severity::Note);
+            assert!(found[0].message.contains("the end edge"), "{found:#?}");
+            assert_eq!(
+                found[0].evidence.inherited_from.as_deref(),
+                Some("ppt/slideMasters/slideMaster1.xml bodyStyle/lvl1pPr")
+            );
+            // It already runs right to left, so where it sits may be a design
+            // and moving it waits to be asked for.
+            assert_eq!(found[0].fixable, align);
+            assert_eq!(
+                rule.fix(&u),
+                align.then_some(Fix::SetAlignment(Alignment::Start))
+            );
+        }
+    }
+
+    #[test]
     fn text_that_reads_left_to_right_is_left_alone() {
         let rule = AlignmentUnset { align: true };
         assert!(
@@ -1197,9 +1683,9 @@ mod alignment_fix_tests {
     #[test]
     fn the_proposed_alignment_would_not_be_reported_again() {
         // The property that matters: applying the fix must clear the finding.
-        // `End` satisfied `is_rtl_coherent` while still resolving to the left
-        // edge in an RTL paragraph, so this asserts the reading direction, not
-        // merely that some non-Left value was chosen.
+        // `End` would clear this rule while leaving the text on the left edge
+        // it reports, so this asserts the reading direction, not merely that
+        // some non-Left value was chosen.
         let Some(Fix::SetAlignment(proposed)) = AlignmentIncoherent.fix(&rtl_unit_aligned_left())
         else {
             panic!("expected an alignment fix");
