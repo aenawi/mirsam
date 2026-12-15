@@ -492,6 +492,15 @@ all of them against the published ECMA-376 schemas. A document the application
 offers to repair cannot answer "does it open the repaired file without a
 prompt", which is the M1 application check.
 
+**A regenerated package that shows as modified may hold the same document.** The
+generators reproduce the committed bytes only under a Python linked against
+stock zlib. One built on zlib-ng, as Homebrew's on Linux is, compresses the same
+parts to other bytes, and `make fixtures` then shows all seven generated
+packages as modified. `python3 -c "import zlib; print(zlib.ZLIB_RUNTIME_VERSION)"`
+says which one you have. If it is zlib-ng, run the script you need with another
+interpreter, `/usr/bin/python3 scripts/make-word-fixture.py`, and then
+`make golden`.
+
 **The PDF fixtures are not corpus documents, and are generated too.** The eight
 under `crates/mirsam-pdf/tests/pdfs/` come from `scripts/make-pdf-fixture.py`
 and regenerate with `make pdfs` — one file per *generator family*, because what
