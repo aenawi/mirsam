@@ -53,7 +53,9 @@ impl fmt::Display for Origin {
 pub enum Resolved<T> {
     /// Set directly on this unit.
     Explicit(T),
-    /// Not set here, but supplied by the named ancestor.
+    /// Not set here, but supplied by the named ancestor, and what the reader
+    /// gets. A value above the unit that the renderer does not use for it is
+    /// not inherited by it: that is [`Resolved::Unset`] (ADR 0007 §4).
     Inherited(T, Origin),
     /// Not set anywhere in the chain. The renderer falls back to its own default.
     Unset,
@@ -125,10 +127,13 @@ pub enum Alignment {
 impl Alignment {
     /// Whether this alignment is coherent with an RTL base direction.
     ///
-    /// A hard `Left` on Arabic body text is the suspicious case; centre,
-    /// justified and direction-relative alignments are all legitimate.
+    /// `Left` and `End` are the two that are not, and they are one placement
+    /// spelled two ways: the end edge of a right-to-left line *is* the left
+    /// one. Following the direction is not enough to be right about it — only
+    /// `Start` is the edge reading begins on. Centre and justify favour
+    /// neither edge.
     pub fn is_rtl_coherent(self) -> bool {
-        !matches!(self, Self::Left)
+        !matches!(self, Self::Left | Self::End)
     }
 }
 

@@ -262,6 +262,15 @@ mod tests {
         unit.with_props(props)
     }
 
+    /// The same direction, supplied by the page rather than by the paragraph.
+    fn under_an_rtl_page(unit: TextUnit) -> TextUnit {
+        let props = Properties {
+            direction: Resolved::Inherited(Direction::Rtl, origin("html@dir")),
+            ..Default::default()
+        };
+        unit.with_props(props)
+    }
+
     // ------------------------------------------------------- bidi-override
 
     #[test]
@@ -358,6 +367,27 @@ mod tests {
         let text = "المالك: John Smith - 5";
         let unit = rtl(with_run(text, "John Smith", SpanBidi::Isolated));
         assert!(IsolationMissing.check(&unit).is_empty());
+    }
+
+    #[test]
+    fn a_direction_the_page_supplies_is_the_one_a_run_is_judged_against() {
+        // Both lines open on a Latin acronym, so auto-detection calls them left
+        // to right, and the page says they are not. Judged by the acronym, the
+        // Arabic word is a foreign run and the Latin name beside the dash is
+        // not one: a false finding and a missed one.
+        let arabic = "GPS يعتمد عليه النظام";
+        let unit = under_an_rtl_page(with_run(arabic, "النظام", SpanBidi::Plain));
+        let found = IsolationMissing.check(&unit);
+        assert!(found.is_empty(), "{found:#?}");
+
+        let latin = "GPS يعتمد عليه فريق Agent Fabric - 5 مرات";
+        let unit = under_an_rtl_page(with_run(latin, "Agent Fabric", SpanBidi::Plain));
+        let found = IsolationMissing.check(&unit);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(
+            found[0].message.contains("reads ltr inside rtl text"),
+            "{found:#?}"
+        );
     }
 
     #[test]

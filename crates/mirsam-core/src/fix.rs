@@ -22,7 +22,7 @@ use std::fmt;
 pub enum Fix {
     SetDirection(Direction),
     SetAlignment(Alignment),
-    /// BCP-47 tag, e.g. `ar-SA`.
+    /// BCP-47 tag, e.g. `ar-AE`.
     SetLanguage(String),
     SetComplexFont(String),
     /// Remove explicit bidi controls. Byte offsets into the unit's text,

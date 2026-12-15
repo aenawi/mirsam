@@ -31,6 +31,16 @@
 //! sheet's, [`Resolved::Inherited`] naming the worksheet part, and is then
 //! judged the way ADR 0007 judges any inherited value.
 //!
+//! **But only where the cell opens on a letter of the same direction.** Excel
+//! reads an absent `readingOrder` as `0` ([MS-OI29500] §2.1.693), and `0` is
+//! *context dependent*: the cell runs the way its first character does
+//! (ECMA-376 Part 1 §18.8.1). By that, an Arabic sentence opening on "GPS" runs
+//! left to right in a right-to-left sheet, and claiming the sheet's direction
+//! for it would pass a broken cell as correct. It comes back `Unset`, and the
+//! rules judge it by the letter it opens on. The standard also says that a
+//! right-to-left sheet displays its cells "in the Right to Left format", and
+//! does not say which of the two wins; nobody has checked this one in Excel.
+//!
 //! ## A formula is a source this adapter cannot read
 //!
 //! `<c><f>A1&" "&B1</f><v>…</v></c>` stores a *cached result* beside the
@@ -80,11 +90,13 @@
 //! `tests/xlsx.rs` asserts it on a workbook holding both.
 //!
 //! [ADR 0009]: https://github.com/aenawi/mirsam/blob/main/docs/adr/0009-a-source-the-adapter-could-not-read-is-part-of-the-report.md
+//! [MS-OI29500]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/e4ad6e3e-7702-4dbe-8c44-f5a4c686c440
 
 use crate::package::{Edits, Package};
 use crate::sheet::{self, Inherited, SheetPlan, Strings, StyleTable};
 use crate::token::is_true;
 use crate::workbook::{SHARED_STRINGS, STYLES, Sheet, Workbook, unescaped};
+use mirsam_core::bidi;
 use mirsam_core::error::{Error, Result};
 use mirsam_core::fix::{Fix, Repair};
 use mirsam_core::ports::{DocumentReader, DocumentWriter};
@@ -381,9 +393,12 @@ fn units_of(sheet: &Sheet, scan: &SheetScan, workbook: &Workbook) -> Vec<TextUni
         .iter()
         .map(|cell| {
             let font = workbook.font(cell.style);
+            // The sheet answers for a cell only where the cell opens on a
+            // letter of the same direction; see the module documentation.
+            let sheet_says = inherited.filter(|(d, _)| *d == bidi::auto_direction(&cell.text));
             TextUnit::new(unit_id(&sheet.part, cell.index), cell.text.clone())
                 .with_props(Properties {
-                    direction: workbook.direction(cell.style, inherited),
+                    direction: workbook.direction(cell.style, sheet_says),
                     alignment: workbook.alignment(cell.style),
                     // `alignment/@indent` is measured from the start edge, so
                     // there is no physical inset here to state.

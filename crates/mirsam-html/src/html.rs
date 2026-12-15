@@ -17,9 +17,10 @@
 //! There is no `<paragraph>` element. What a reader sees as a paragraph is a
 //! *block box* with text directly in it, so that is what this adapter emits:
 //! every block-level element, carrying the text of its inline content and
-//! stopping at the next block-level element inside it. `<div>Hello <b>you</b>
-//! <p>Again</p></div>` is two units — `Hello you` and `Again` — which is two
-//! boxes on the screen and two runs of text a direction can be wrong about.
+//! stopping at the next block-level element inside it.
+//! `<div>Hello <b>you</b> <p>Again</p></div>` is two units — `Hello you` and
+//! `Again` — which is two boxes on the screen and two runs of text a direction
+//! can be wrong about.
 //!
 //! A `<table>` is a container in HTML exactly as it is in the other two
 //! formats, and `<th>`/`<td>` paragraphs inside it stay units in their own
@@ -52,6 +53,12 @@
 //! to agree, which is a property of today's text and not a decision about the
 //! element. Marking it `Explicit` would silence the tool on exactly the text
 //! it exists to catch.
+//!
+//! `unicode-bidi: plaintext` asks for the same guess about one box's own text,
+//! and leaves the box's `direction` standing beside it. A direction handed down
+//! to such a box is reported as inherited only where the first strong letter
+//! agrees with it, which is where the reader gets it. Anywhere else it is
+//! `Unset`: the browser is not using it.
 //!
 //! ## CSS has one font stack, so `complex-font-missing` cannot fire here
 //!
@@ -93,6 +100,7 @@
 
 use crate::css::{CascadeOrigin, Computed, Declaration, Element, Match, Stylesheet, cascade};
 use crate::dom::{Document, Handle, Node};
+use mirsam_core::bidi;
 use mirsam_core::error::{Error, Result};
 use mirsam_core::ports::DocumentReader;
 use mirsam_core::text::{
@@ -525,7 +533,7 @@ impl Walk {
         }
 
         if is_block(node) {
-            self.emit_paragraph(node, &name, &inherited);
+            self.emit_paragraph(node, &name, &inherited, &computed);
         }
 
         // What the children see: everything still stated *here* is, to them,
@@ -756,16 +764,33 @@ impl Walk {
         (bidi, origin)
     }
 
-    fn emit_paragraph(&mut self, node: &Handle, name: &str, state: &Inherited) {
+    fn emit_paragraph(
+        &mut self,
+        node: &Handle,
+        name: &str,
+        state: &Inherited,
+        computed: &Computed,
+    ) {
         let (text, spans) = self.inline_text(node, state);
         if text.is_empty() {
             return;
+        }
+        // Under `plaintext` the first strong letter orders this box's text and
+        // a direction handed down to it does not; see the module documentation.
+        let mut direction = state.direction.resolved();
+        if direction.is_inherited()
+            && direction.effective() != Some(&bidi::auto_direction(&text))
+            && computed
+                .value("unicode-bidi")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("plaintext"))
+        {
+            direction = Resolved::Unset;
         }
         self.paragraphs += 1;
         let font = state.font.resolved();
         let unit = TextUnit::new(format!("{}#p{}", self.part, self.paragraphs), text)
             .with_props(Properties {
-                direction: state.direction.resolved(),
+                direction,
                 alignment: state.alignment.resolved(),
                 inset: state.inset.resolved(),
                 language: state.language.resolved(),

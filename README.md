@@ -93,19 +93,19 @@ describes the file on disk rather than the intention:
 $ mirsam repair deck.pptx fixed.pptx --convert-bullets --align
 mirsam repair  deck.pptx -> fixed.pptx  [pptx]
 units 2 | arabic 2 | mixed 1
-language ar-SA | font (none) | convert-bullets yes | strip-tatweel no | align yes
+language ar-AE | font (none) | convert-bullets yes | strip-tatweel no | align yes
 fonts NOT RUN — pass --fonts to resolve each typeface here and report Arabic it cannot draw or cannot join
 
 applied 8 repair(s)
   ppt/slides/slide1.xml:paragraph-1:Title 1
     set direction rtl
     set alignment start
-    set language ar-SA
+    set language ar-AE
   ppt/slides/slide1.xml:paragraph-2:Title 1
     remove 1 explicit bidi control(s)
     set direction rtl
     set alignment start
-    set language ar-SA
+    set language ar-AE
     convert typed '•' to a native bullet
 
 before  errors=1 warnings=5 notes=2
@@ -122,13 +122,19 @@ finding is reported, not repaired); `--convert-bullets` replaces a typed
 (opt-in for the same reason, and more so — it deletes characters somebody
 typed); and
 `--align` writes a start-edge alignment onto right-to-left paragraphs that
-inherit one that leaves them on the left edge (opt-in, because the edge a
-paragraph starts on is a design decision; without the flag that is reported
-as a note, which never blocks). A paragraph whose layout centres or
-right-aligns it is not reported and not touched. `--lang` changes the tag
-written from `ar-SA`;
+inherit the left edge, or that are aligned to their *end* edge, which is the
+same one (opt-in, because the edge a paragraph starts on is a design decision).
+Without the flag the first is reported as a note, which never blocks, and the
+second as a warning. A paragraph that is centred or starts on the right is not
+reported and not touched. `--lang` changes the tag written from `ar-AE`;
 `--force` replaces an existing output. Repairing a repaired file is a no-op
 that reproduces it byte for byte.
+
+In Word, that end edge is what `right` means on a right-to-left paragraph.
+Alignment there is measured from the direction, so a document that says both
+"right to left" and "right" reads as correct in the file and is laid out down
+the *left* side of the page. `alignment-end` is the finding, and `--align` is
+the repair. See [ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
 
 ### Checking the fonts
 

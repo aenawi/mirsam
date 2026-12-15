@@ -67,9 +67,15 @@ pub struct RepairOptions {
     /// they improvised.
     pub strip_tatweel: bool,
     /// Write an explicit start-edge alignment on right-to-left paragraphs
-    /// that have none of their own. Off by default: the alignment such a
-    /// paragraph inherits may be a layout's design — a centred title — and
-    /// until M2 the tool cannot read the layout to tell.
+    /// that have none of their own, or that are aligned to their end edge. Off
+    /// by default, because it moves text on the page and the text cannot say
+    /// whether it is where somebody wanted it: the end edge of a right-to-left
+    /// line is the left one, which is where a generator's mistake and a
+    /// deliberately placed signature both end up.
+    ///
+    /// One case does not wait for it. A paragraph at its end edge whose direction
+    /// is being corrected would be moved by that repair alone, so the start edge
+    /// is written with the direction and the text stays put.
     pub align: bool,
 }
 
@@ -139,6 +145,9 @@ impl Engine {
                 Box::new(direction::DirectionMismatch),
                 Box::new(direction::DirectionUnset),
                 Box::new(direction::AlignmentIncoherent),
+                Box::new(direction::AlignmentEnd {
+                    align: options.align,
+                }),
                 Box::new(direction::AlignmentUnset {
                     align: options.align,
                 }),

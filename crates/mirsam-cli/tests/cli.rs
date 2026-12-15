@@ -248,7 +248,7 @@ fn rules_json_lists_every_rule_with_an_id() {
     assert_eq!(out.code, exit::OK);
     let value: serde_json::Value = serde_json::from_str(&out.stdout).expect("valid JSON");
     let rules = value.as_array().expect("an array of rules");
-    assert_eq!(rules.len(), 17, "expected the seventeen documented rules");
+    assert_eq!(rules.len(), 18, "expected the eighteen documented rules");
     for rule in rules {
         assert!(rule.get("id").is_some(), "a rule with no id: {rule}");
     }
@@ -501,7 +501,9 @@ fn repair_writes_the_requested_language_tag() {
         &fixture("broken-arabic.pptx"),
         &scratch.path("out.pptx"),
         "--lang",
-        "ar-AE",
+        // Not the default, which would come back whether or not the flag was
+        // read.
+        "ar-EG",
         "--format",
         "json",
     ]);
@@ -516,7 +518,7 @@ fn repair_writes_the_requested_language_tag() {
         .map(|r| r["fix"]["value"].clone())
         .collect();
     assert!(!languages.is_empty(), "{}", value["repairs"]);
-    assert!(languages.iter().all(|l| l == "ar-AE"), "{languages:?}");
+    assert!(languages.iter().all(|l| l == "ar-EG"), "{languages:?}");
     assert!(
         !rule_ids(&value["after"]["diagnostics"]).contains(&"language-missing".to_string()),
         "{}",
@@ -674,7 +676,7 @@ fn repair_text_output_reports_both_audits_and_what_changed() {
         "ppt/slides/slide1.xml:paragraph-2:Title 1",
         "remove 1 explicit bidi control(s)",
         "set direction rtl",
-        "set language ar-SA",
+        "set language ar-AE",
         "convert typed '•' to a native bullet",
         // The two-column body is repaired beside the paragraphs, and is
         // named by its shape rather than by a paragraph number.
@@ -726,6 +728,18 @@ fn docx(scratch: &Scratch, name: &str, p_pr: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// The body of a Word package on disk, as text.
+fn document_xml(path: &str) -> String {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut document = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("word/document.xml").unwrap(),
+        &mut document,
+    )
+    .unwrap();
+    document
+}
+
 #[test]
 fn a_word_document_is_audited_and_reports_as_docx() {
     let scratch = Scratch::new("docx-audit");
@@ -749,7 +763,7 @@ fn a_correctly_marked_word_document_exits_zero() {
         &scratch,
         "clean.docx",
         concat!(
-            r#"<w:pPr><w:bidi/><w:jc w:val="right"/>"#,
+            r#"<w:pPr><w:bidi/><w:jc w:val="start"/>"#,
             r#"<w:rPr><w:lang w:bidi="ar-SA"/><w:rFonts w:ascii="Calibri" w:cs="Dubai"/></w:rPr>"#,
             "</w:pPr>",
         ),
@@ -827,15 +841,84 @@ fn a_word_document_is_repaired_and_the_repaired_copy_audits_clean() {
     );
 
     // The input is never modified, and the direction landed on the paragraph.
-    let repaired = std::fs::read(&output).unwrap();
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(repaired)).unwrap();
-    let mut document = String::new();
-    std::io::Read::read_to_string(
-        &mut archive.by_name("word/document.xml").unwrap(),
-        &mut document,
-    )
-    .unwrap();
+    let document = document_xml(&output);
     assert!(document.contains(r#"<w:bidi w:val="1"/>"#), "{document}");
+}
+
+#[test]
+fn right_on_a_right_to_left_word_paragraph_is_reported_and_moved_only_when_asked() {
+    // Word measures `w:jc` from the paragraph's direction, so this paragraph
+    // asks for the right edge and is laid out on the left one. Its direction is
+    // correct and the rest of it is marked, so the alignment is the one finding
+    // there is.
+    let scratch = Scratch::new("docx-end");
+    let input = docx(
+        &scratch,
+        "end.docx",
+        concat!(
+            r#"<w:pPr><w:bidi/><w:jc w:val="right"/>"#,
+            r#"<w:rPr><w:rFonts w:ascii="Calibri" w:cs="Dubai"/><w:lang w:bidi="ar-AE"/></w:rPr>"#,
+            "</w:pPr>",
+        ),
+    );
+
+    let out = run(&["audit", &input, "--format", "json"]);
+    assert_eq!(out.code, exit::OK, "stderr:\n{}", out.stderr);
+    let found = &parse_json(&out)["diagnostics"];
+    assert_eq!(rule_ids(found), ["alignment-end"], "{found:#?}");
+    assert_eq!(found[0]["severity"], "warning", "{found:#?}");
+    assert_eq!(run(&["audit", &input, "--strict"]).code, exit::FINDINGS);
+
+    // Unasked, it is reported and left where it is: a signature somebody placed
+    // on the left is stored as the same value.
+    let plain = scratch.path("plain.docx");
+    let out = run(&["repair", &input, &plain, "--format", "json"]);
+    assert_eq!(out.code, exit::OK, "stderr:\n{}", out.stderr);
+    let json = parse_json(&out);
+    assert_eq!(json["options"]["align"], false);
+    assert_eq!(rule_ids(&json["after"]["diagnostics"]), ["alignment-end"]);
+    let document = document_xml(&plain);
+    assert!(document.contains(r#"<w:jc w:val="right"/>"#), "{document}");
+
+    let aligned = scratch.path("aligned.docx");
+    let out = run(&[
+        "repair", &input, &aligned, "--align", "--strict", "--format", "json",
+    ]);
+    assert_eq!(out.code, exit::OK, "stderr:\n{}", out.stderr);
+    let after = &parse_json(&out)["after"]["diagnostics"];
+    assert!(rule_ids(after).is_empty(), "{after:#?}");
+    let document = document_xml(&aligned);
+    assert!(
+        document.contains(r#"<w:bidi/><w:jc w:val="start"/>"#),
+        "{document}"
+    );
+}
+
+#[test]
+fn correcting_a_word_paragraphs_direction_keeps_its_text_on_the_same_edge() {
+    // Arabic pushed to the right by hand, with no direction declared, is on the
+    // right today. `w:bidi` alone would turn that same `right` into the left
+    // edge, so both are written — without `--align`, because the second is what
+    // the first would otherwise break rather than a change of its own.
+    let scratch = Scratch::new("docx-same-edge");
+    let input = docx(
+        &scratch,
+        "pushed.docx",
+        r#"<w:pPr><w:jc w:val="right"/></w:pPr>"#,
+    );
+    let output = scratch.path("fixed.docx");
+
+    let out = run(&["repair", &input, &output, "--format", "json"]);
+    assert_eq!(out.code, exit::OK, "stderr:\n{}", out.stderr);
+    let json = parse_json(&out);
+    assert_eq!(json["options"]["align"], false);
+    let after = &json["after"]["diagnostics"];
+    assert!(rule_ids(after).is_empty(), "{after:#?}");
+    let document = document_xml(&output);
+    assert!(
+        document.contains(r#"<w:bidi w:val="1"/><w:jc w:val="start"/>"#),
+        "{document}"
+    );
 }
 
 #[test]

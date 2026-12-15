@@ -76,6 +76,44 @@
       {
         "evidence": {
           "inherited_from": null,
+          "logical": "التقرير الفصلي للربع الرابع",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": null,
+          "paragraph": 16,
+          "part": "word/document.xml"
+        },
+        "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p16"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
+          "logical": "التقرير الفصلي للربع الرابع",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": null,
+          "paragraph": 17,
+          "part": "word/document.xml"
+        },
+        "message": "right-to-left text is aligned to its end edge; once its direction is declared correctly, that is the left edge and not the one a right-to-left reader starts from",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p17"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
           "logical": null,
           "offenders": [],
           "visual_declared": null,
@@ -129,6 +167,25 @@
         "rule": "direction-unset",
         "severity": "warning",
         "unit": "word/document.xml#p4"
+      },
+      {
+        "evidence": {
+          "inherited_from": "word/styles.xml style[EnglishBody]/pPr@bidi",
+          "logical": null,
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": null,
+          "paragraph": 17,
+          "part": "word/document.xml"
+        },
+        "message": "no base direction of its own; inherits ltr, but this reads as rtl",
+        "rule": "direction-unset",
+        "severity": "warning",
+        "unit": "word/document.xml#p17"
       },
       {
         "evidence": {
@@ -224,6 +281,25 @@
         "rule": "alignment-unset",
         "severity": "note",
         "unit": "word/document.xml#p4"
+      },
+      {
+        "evidence": {
+          "inherited_from": "word/styles.xml style[ArabicBody]/pPr@jc",
+          "logical": "التقرير الفصلي للربع الرابع",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": false,
+        "location": {
+          "container": null,
+          "paragraph": 18,
+          "part": "word/document.xml"
+        },
+        "message": "no alignment of its own; the alignment it inherits is the end edge, which in a right-to-left paragraph is the left one",
+        "rule": "alignment-unset",
+        "severity": "note",
+        "unit": "word/document.xml#p18"
       }
     ],
     "file": "quarterly-review.docx",
@@ -236,12 +312,12 @@
     },
     "strict": false,
     "summary": {
-      "arabic_units": 13,
+      "arabic_units": 16,
       "errors": 3,
       "mixed_units": 3,
-      "notes": 3,
-      "units_scanned": 17,
-      "warnings": 5
+      "notes": 4,
+      "units_scanned": 20,
+      "warnings": 8
     }
   },
   "changed_parts": {
@@ -250,7 +326,7 @@
       "+<w:jc w:val=\"start\"/>",
       "+</w:pPr>",
       "+<w:rPr>",
-      "+<w:lang w:bidi=\"ar-SA\"/>",
+      "+<w:lang w:bidi=\"ar-AE\"/>",
       "+</w:rPr>",
       "-<w:bidi w:val=\"0\"/>",
       "+<w:bidi w:val=\"1\"/>",
@@ -271,7 +347,13 @@
       "+<w:t xml:space=\"preserve\">ارتفع الأداء بنسبة 25%",
       "-<w:t xml:space=\"preserve\">ﺍﻟﺘﻘﺮﻳﺮ ﺍﻟﻔﺼﻠﻲ",
       "+<w:t xml:space=\"preserve\">التقرير الفصلي",
-      "+<w:bidiVisual w:val=\"1\"/>"
+      "+<w:bidiVisual w:val=\"1\"/>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:bidi w:val=\"1\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "+<w:jc w:val=\"start\"/>"
     ]
   },
   "document": "quarterly-review.docx",
@@ -285,11 +367,11 @@
     "after": {
       "diagnostics": [],
       "summary": {
-        "arabic_units": 14,
+        "arabic_units": 17,
         "errors": 0,
         "mixed_units": 3,
         "notes": 0,
-        "units_scanned": 17,
+        "units_scanned": 20,
         "warnings": 0
       }
     },
@@ -369,6 +451,44 @@
         {
           "evidence": {
             "inherited_from": null,
+            "logical": "التقرير الفصلي للربع الرابع",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 16,
+            "part": "word/document.xml"
+          },
+          "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p16"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": "التقرير الفصلي للربع الرابع",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 17,
+            "part": "word/document.xml"
+          },
+          "message": "right-to-left text is aligned to its end edge; once its direction is declared correctly, that is the left edge and not the one a right-to-left reader starts from",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p17"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
             "logical": null,
             "offenders": [],
             "visual_declared": null,
@@ -422,6 +542,25 @@
           "rule": "direction-unset",
           "severity": "warning",
           "unit": "word/document.xml#p4"
+        },
+        {
+          "evidence": {
+            "inherited_from": "word/styles.xml style[EnglishBody]/pPr@bidi",
+            "logical": null,
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 17,
+            "part": "word/document.xml"
+          },
+          "message": "no base direction of its own; inherits ltr, but this reads as rtl",
+          "rule": "direction-unset",
+          "severity": "warning",
+          "unit": "word/document.xml#p17"
         },
         {
           "evidence": {
@@ -517,15 +656,34 @@
           "rule": "alignment-unset",
           "severity": "note",
           "unit": "word/document.xml#p4"
+        },
+        {
+          "evidence": {
+            "inherited_from": "word/styles.xml style[ArabicBody]/pPr@jc",
+            "logical": "التقرير الفصلي للربع الرابع",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 18,
+            "part": "word/document.xml"
+          },
+          "message": "no alignment of its own; the alignment it inherits is the end edge, which in a right-to-left paragraph is the left one",
+          "rule": "alignment-unset",
+          "severity": "note",
+          "unit": "word/document.xml#p18"
         }
       ],
       "summary": {
-        "arabic_units": 13,
+        "arabic_units": 16,
         "errors": 3,
         "mixed_units": 3,
-        "notes": 3,
-        "units_scanned": 17,
-        "warnings": 5
+        "notes": 4,
+        "units_scanned": 20,
+        "warnings": 8
       }
     },
     "blocking": false,
@@ -538,7 +696,7 @@
       "align": true,
       "complex_font": "Dubai",
       "convert_bullets": true,
-      "language": "ar-SA",
+      "language": "ar-AE",
       "strip_tatweel": true
     },
     "output": "quarterly-review.repaired.docx",
@@ -554,7 +712,7 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "word/document.xml#p2"
         },
@@ -624,6 +782,34 @@
             "value": "rtl"
           },
           "unit": "word/document.xml#tbl1"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p16"
+        },
+        {
+          "fix": {
+            "kind": "set_direction",
+            "value": "rtl"
+          },
+          "unit": "word/document.xml#p17"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p17"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p18"
         }
       ],
       "skipped": []

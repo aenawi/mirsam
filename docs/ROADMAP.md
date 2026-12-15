@@ -81,7 +81,10 @@ DOCX reuses the OOXML package layer; only the vocabulary differs
 - **Landed:** the reader. `mirsam audit report.docx` works, and no line of
   `mirsam-core` changed to make it. `w:jc` turned out to be direction-relative
   in Word whatever the standard says, so `alignment-incoherent` is
-  structurally silent on DOCX — see [`PLAN.md`](PLAN.md) §3.2.
+  structurally silent on DOCX — see [`PLAN.md`](PLAN.md) §3.2. Arabic on the
+  left edge there is `right` under a correct `w:bidi`, which `alignment-end`
+  reports — see
+  [ADR 0011](adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
 - **Landed:** style-chain inheritance (`docDefaults` → style → direct
   formatting), plus the table styles a table and its cells reach — see
   [`PLAN.md`](PLAN.md) §3.3 and §3.4.
@@ -166,14 +169,15 @@ workflow currently pushes onto a human.
   where the sheet has two or more columns of text, since one column has no
   column order to get wrong. `readingOrder` and `horizontal` are the cell's own
   word, `cellStyleXfs` the named style behind them, and the sheet supplies the
-  reading order to any cell that states none. A formula's cached result is not
-  judged and is named in `sources.unread`, which is ADR 0009 reaching a second
-  format. `repair` writes a workbook: it appends a format record and repoints
-  one cell's `@s` rather than editing what forty cells share, appends a shared
-  string rather than rewriting one a dozen cells show, and leaves every `<f>`
-  and every `<definedName>` byte for byte. Excel has no language slot on a
-  cell and no list feature, so `SetLanguage` and `ConvertLiteralBullet` are
-  refused and listed rather than claimed. See [`PLAN.md`](PLAN.md) §5.3.
+  reading order to a cell that states none, unless the cell opens on a letter of
+  the other direction. A formula's cached result is not judged and is named in
+  `sources.unread`, which is ADR 0009 reaching a second format. `repair` writes
+  a workbook: it appends a format record and repoints one cell's `@s` rather
+  than editing what forty cells share, appends a shared string rather than
+  rewriting one a dozen cells show, and leaves every `<f>` and every
+  `<definedName>` byte for byte. Excel has no language slot on a cell and no
+  list feature, so `SetLanguage` and `ConvertLiteralBullet` are refused and
+  listed rather than claimed. See [`PLAN.md`](PLAN.md) §5.3.
 
 ---
 

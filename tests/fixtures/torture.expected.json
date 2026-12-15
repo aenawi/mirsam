@@ -211,14 +211,14 @@
       "-<a:pPr rtl=\"0\" algn='l'/>",
       "+<a:pPr rtl=\"1\" algn='r'/>",
       "-<a:rPr lang=\"en-US\" dirty=\"0\"/>",
-      "+<a:rPr lang=\"ar-SA\" dirty=\"0\"/>",
-      "+<a:rPr lang=\"ar-SA\"/>",
+      "+<a:rPr lang=\"ar-AE\" dirty=\"0\"/>",
+      "+<a:rPr lang=\"ar-AE\"/>",
       "+<a:pPr marR=\"342900\" indent=\"-342900\">",
       "+<a:buChar char=\"•\"/>",
       "+</a:pPr>",
       "-<a:rPr lang=\"en-US\"/>",
       "-<a:t>• بند أول‏",
-      "+<a:rPr lang=\"ar-SA\"/>",
+      "+<a:rPr lang=\"ar-AE\"/>",
       "+<a:t>بند أول"
     ]
   },
@@ -436,7 +436,7 @@
       "align": true,
       "complex_font": "Dubai",
       "convert_bullets": true,
-      "language": "ar-SA",
+      "language": "ar-AE",
       "strip_tatweel": true
     },
     "output": "torture.repaired.pptx",
@@ -473,14 +473,14 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "ppt/slides/slide1.xml#p1"
         },
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "ppt/slides/slide1.xml#p2"
         },
@@ -496,7 +496,7 @@
         {
           "fix": {
             "kind": "set_language",
-            "value": "ar-SA"
+            "value": "ar-AE"
           },
           "unit": "ppt/slides/slide1.xml#p3"
         },

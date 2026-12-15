@@ -6,8 +6,8 @@
 //! what survives a repair untouched.
 
 use mirsam_core::{
-    Alignment, Bullet, Direction, DocumentReader, DocumentWriter, Fix, Repair, Resolved, UnitId,
-    UnitKind,
+    Alignment, Bullet, Direction, DocumentReader, DocumentWriter, Engine, Fix, Repair, Resolved,
+    UnitId, UnitKind,
 };
 use mirsam_ooxml::workbook::Workbook;
 use mirsam_ooxml::{Package, XlsxDocument, xlsx};
@@ -302,6 +302,50 @@ fn a_cell_that_states_no_reading_order_inherits_the_sheets_and_names_it() {
             assert_eq!(origin.property, "sheetView@rightToLeft");
         }
         other => panic!("expected the sheet's direction, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_sheet_does_not_answer_for_a_cell_that_opens_on_the_other_script() {
+    // By Microsoft's notes an absent `readingOrder` is `0` to Excel, and `0`
+    // goes by the character the cell opens on. That runs an Arabic sentence
+    // opening on an acronym left to right in a right-to-left sheet, so reading
+    // it as inheriting the sheet's direction would pass a broken cell.
+    const ACRONYM_FIRST: &str = "GPS يعتمد عليه النظام في تتبّع الشحنات";
+    let sheet = format!(
+        r#"<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews>{}"#,
+        column(&[ACRONYM_FIRST])
+    );
+    let stating = |style: &str, cell: &str| {
+        format!(
+            r#"<styleSheet><cellStyleXfs count="1"><xf applyAlignment="1"><alignment{style}/></xf></cellStyleXfs><cellXfs count="1"><xf xfId="0" applyAlignment="1"><alignment{cell}/></xf></cellXfs></styleSheet>"#
+        )
+    };
+    for (styles, reported) in [
+        (stating("", ""), true),
+        (stating("", r#" readingOrder="0""#), true),
+        // Said outright, by the cell or by the style above it, the first
+        // character decides nothing.
+        (stating("", r#" readingOrder="2""#), false),
+        (stating(r#" readingOrder="2""#, ""), false),
+    ] {
+        let (_book, units, _) = read(&Parts {
+            sheet: &sheet,
+            styles: &styles,
+            ..Parts::default()
+        });
+        let cell = only(&units, UnitKind::Paragraph);
+        assert_eq!(cell.props.direction.is_unset(), reported, "{styles}");
+
+        let report = Engine::with_default_rules().audit(&units);
+        assert_eq!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.rule.0 == "direction-mismatch"),
+            reported,
+            "{styles}: {report:#?}"
+        );
     }
 }
 

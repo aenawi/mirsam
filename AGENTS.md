@@ -66,12 +66,26 @@ a theme part instead — `ppt/theme/theme1.xml fontScheme/minorFont/cs@typeface`
 — because a master writes `+mn-cs`, a reference, and the theme is where the
 typeface itself is written.
 
-**`alignment-incoherent` never fires on a `.docx`, and that is correct.**
-Word's `w:jc` is direction-relative whatever the standard says — `left` is the
-start edge of the paragraph, so a Word author has no way to write the hard
-left that rule reports. Arabic starting on the wrong edge in Word is a
-`w:bidi` defect, and `direction-mismatch` / `direction-unset` report it. Do
-not read the rule's silence on Word as coverage that is missing.
+**In Word, `right` on a right-to-left paragraph is the left edge.** `w:jc` is
+direction-relative whatever the standard says: `left` is the paragraph's start
+edge and `right` its end edge. So `<w:bidi/>` with `<w:jc w:val="right"/>` reads
+like correct Arabic and is laid out on the left, and `alignment-end` reports it
+([ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md)).
+The value that puts Arabic on the right is `start`, which Word also spells
+`left`; never write `right` to get there. The same rule covers CSS's
+`text-align: end`. Where a style says so and the paragraph does not, the finding
+is an `alignment-unset` note naming the style.
+
+`alignment-end` is a warning because the placement can be deliberate: a
+signature somebody put on the left of an Arabic letter is stored as the same
+value. Report it as something to look at, not as a proven mistake. Mostly
+English text is reported only beside a direction finding, where correcting the
+direction would move it. A paragraph with no Arabic letters in it, such as a
+table cell holding `30%`, is not judged at all.
+
+**`alignment-incoherent` never fires on a `.docx`, and that is correct.** It
+reports a *hard* left, which Word has no spelling for. Do not read its silence
+on Word as coverage that is missing.
 
 Unit ids are adapter-issued and opaque: `<part>#p<n>` is a paragraph;
 `<part>#tbl<n>` a table, `<part>#cols<n>` a text body laid out in two or more
@@ -91,7 +105,8 @@ names its cell in `location.container`: `table 1 row 2 cell 3`.
 than the adapter's.** PowerPoint and Word do not make a cell's text inherit its
 table's column order; `rightToLeft` is *also* the reading order every cell in
 the sheet falls back to, so an Excel cell that states no `readingOrder` of its
-own comes back `Inherited` naming the worksheet.
+own comes back `Inherited` naming the worksheet — unless it opens on a letter
+of the other direction, as below.
 
 A container's direction can be inherited — a Word table style states
 `w:bidiVisual` — and is judged the way any inherited value is: silent where it
@@ -141,6 +156,11 @@ Five things to know before reading a workbook's report:
   its table's column order; `rightToLeft` is also the reading order every cell
   in the sheet falls back to, so a cell stating no `readingOrder` comes back
   `Inherited` naming the worksheet part, and ADR 0007 judges it from there.
+  A cell that opens on a letter of the other direction comes back unset
+  instead: by Microsoft's notes on the format, Excel orders a cell with no
+  stated reading order by its first character (NOT RUN in Excel). So Arabic
+  opening on "GPS" is an error in a right-to-left sheet and correct under a
+  right-to-left Word style, slide master or page.
 - **`readingOrder="0"` and `horizontal="general"` both come back unset.** The
   first is *context dependent* — the same guess-from-the-first-strong-character
   `dir="auto"` asks for. The second is Excel's default chosen by the cell's
@@ -237,6 +257,8 @@ Three consequences worth knowing before you read a report:
   the browser to guess from the first strong character, which is what `Unset`
   means. It gets `مرحبا 2026` right and `2026 مرحبا` wrong, so a paragraph is
   correct under it by luck of today's text. A **warning**, the fragile tier.
+  `unicode-bidi: plaintext` makes the same guess, so a box under it that opens
+  on a letter of the other direction is unset too, whatever the page says.
 - **`complex-font-missing` never fires on HTML, and that is correct.** CSS
   gives an element one `font-family` for every script, not OOXML's Latin and
   complex-script pair, so a filled Latin slot beside an empty Arabic one is a
@@ -342,11 +364,21 @@ fix the adapter cannot express yet — listed, never claimed), and `before` and
 Four repairs need a decision the text cannot supply, so they are off until
 asked: `--font <TYPEFACE>` for `complex-font-missing`, `--convert-bullets`
 for `literal-bullet`, `--strip-tatweel` for `tatweel-padding`, and `--align`
-for `alignment-unset`. A `literal-bullet` finding in `after` with
-`convert_bullets: false` in `options` is not a failed repair; it is one you
-did not request. The same goes for a `tatweel-padding` warning with
-`strip_tatweel: false`, and for an `alignment-unset` note with `align:
-false` — and a note never blocks, so it never changes the exit code.
+for `alignment-unset` and `alignment-end`. A `literal-bullet` finding in
+`after` with `convert_bullets: false` in `options` is not a failed repair; it
+is one you did not request. The same goes for a `tatweel-padding` warning with
+`strip_tatweel: false`, for an `alignment-end` warning with `align: false`, and
+for an `alignment-unset` note with `align: false` — and a note never blocks, so
+it never changes the exit code.
+
+Two alignments are written without `--align`. `alignment-incoherent`'s hard left
+is always repaired. And where text at its end edge is having its direction
+corrected, the start edge is written with the direction, because the direction
+alone would move the text to the other side of the page.
+
+`--lang <TAG>` is the tag `language-missing` writes, `ar-AE` unless told
+otherwise. It goes on Arabic text that has no language tag or a non-Arabic one;
+text already tagged with any `ar-*` is correct and is left alone.
 
 ## Reporting honestly
 
@@ -460,6 +492,15 @@ all of them against the published ECMA-376 schemas. A document the application
 offers to repair cannot answer "does it open the repaired file without a
 prompt", which is the M1 application check.
 
+**A regenerated package that shows as modified may hold the same document.** The
+generators reproduce the committed bytes only under a Python linked against
+stock zlib. One built on zlib-ng, as Homebrew's on Linux is, compresses the same
+parts to other bytes, and `make fixtures` then shows all seven generated
+packages as modified. `python3 -c "import zlib; print(zlib.ZLIB_RUNTIME_VERSION)"`
+says which one you have. If it is zlib-ng, run the script you need with another
+interpreter, `/usr/bin/python3 scripts/make-word-fixture.py`, and then
+`make golden`.
+
 **The PDF fixtures are not corpus documents, and are generated too.** The eight
 under `crates/mirsam-pdf/tests/pdfs/` come from `scripts/make-pdf-fixture.py`
 and regenerate with `make pdfs` — one file per *generator family*, because what
@@ -492,6 +533,9 @@ Change either and run `make golden`.
    default nobody aimed at the text — an English master's `rtl="0" algn="l"`
    under Arabic — and is reported exactly as an absent one is.
    [ADR 0007](docs/adr/0007-an-inherited-default-is-not-a-choice.md).
+   The rules judge text by an inherited direction that agrees with it, so an
+   adapter answers `Inherited` only for a value the reader gets. One the
+   renderer passes over for that unit is `Unset`.
    The agreement test is stated for direction and alignment. It has nothing to
    decide for the complex-script font slot, whose rule asks only whether *a*
    font is named, and so nothing there is resolved that could make the tool

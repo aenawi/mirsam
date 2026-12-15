@@ -498,6 +498,13 @@ untouched `rtl="0"`. Those paragraphs really do render in the wrong order, so
 the tool now says so at warning rather than error severity, naming the master.
 `--strict` still blocks on them.
 
+**Corrected, 2026-12-15.** It cost more than that. An inherited direction that
+*agrees* with the text was set aside with the rest, so Arabic opening on a Latin
+word was an error under a template that lays it out correctly.
+`judged_direction` now uses that one, and falls back to auto-detection only for
+one that contradicts the text, which is all §3 asks
+([ADR 0007 §4](adr/0007-an-inherited-default-is-not-a-choice.md)).
+
 ### 2.3 List levels and theme fonts `[x]`
 Both walk the chain 2.2 built. A style source now states its properties nine
 times over — `a:lvl1pPr` … `a:lvl9pPr` — and a paragraph's `a:pPr/@lvl`
@@ -637,6 +644,13 @@ reports, because the attribute they would use is direction-relative. Reading
 `left` as a physical edge would have manufactured the finding on every
 left-aligned Arabic paragraph in Word — invariant 2 reached through the
 adapter instead of through the rule.
+
+**Corrected, 2026-12-15.** It was a gap. The lowering above is right and the
+conclusion was not: `right` is `Alignment::End`, the end edge of a
+right-to-left paragraph is the left one, and no rule reported it. A paragraph
+stating `w:bidi` and `right`, and correct in everything else, audited clean and
+was laid out on the left. `alignment-end` reports it now
+([ADR 0011](adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md)).
 
 Three smaller decisions, each of which is a defect if taken the other way.
 `<w:bidi/>` with no `w:val` is *on*, which is the form Word writes far more
@@ -877,6 +891,12 @@ to write the defect, and a case named for that fact
 (`a_hard_left_edge_under_arabic_is_reported_by_the_format_that_can_state_it`)
 asserts it, rather than leaving it to a paragraph of `AGENTS.md`.
 
+**Corrected, 2026-12-15.** Word has no way to write a *hard* left. It can put
+Arabic on the left edge all the same, with a correct direction and `right`, and
+`quarterly-review-correct.docx` below did exactly that until ADR 0011. The
+suite states the situation for every format that can write it
+(`arabic_at_its_end_edge_is_reported_by_every_format_that_can_state_it`).
+
 *Two Word documents joined the golden corpus*, built by
 `scripts/make-word-fixture.py` the way `make-torture-fixture.py` builds the
 decks — hand-written XML in a hand-written container, deterministic, and
@@ -932,6 +952,12 @@ and why `PptxDocument::apply` re-runs its scanner over every part it touches.
 §2.3.1.13, note b), so `Start` is written `start` whichever way the paragraph
 runs, and there is nothing here to resolve. The whole inheritance pass is
 absent from this adapter, not skipped in it.
+
+**Corrected, 2026-12-15.** The same relativity cuts the other way, and this item
+missed it: writing `w:bidi` over an `end` alignment moves the text to the other
+side of the page. A paragraph aligned `right` with no direction was repaired
+onto the left edge and then audited clean. The rules now propose the start edge
+with the direction (ADR 0011 §3), and the writer is unchanged.
 
 **Two refusals, both the format's.** A *physical* edge is not something a Word
 paragraph can state, which is the refusal the conformance suite already
@@ -1549,6 +1575,17 @@ to when its own format record states none. So a cell with no `readingOrder`
 resolves to the sheet's, `Inherited` naming the worksheet part, and ADR 0007
 judges it from there — silent where it agrees with the text, reported as an
 absent value where it contradicts it.
+
+**Corrected, 2026-12-15.** Only where the cell opens on a letter of the same
+direction. Excel reads an absent `readingOrder` as `0`
+([MS-OI29500](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/e4ad6e3e-7702-4dbe-8c44-f5a4c686c440)
+§2.1.693), and `0` goes by the cell's first character, so an Arabic cell opening
+on "GPS" is `Unset` in a right-to-left sheet and is still an error there.
+**NOT RUN** in Excel. The standard also says a right-to-left sheet displays its
+cells "in the Right to Left format", and does not say which of the two wins. If
+the first character does, the sheet orders no cell's text at all, and every
+Arabic cell that leaves its reading order to the sheet belongs on the fragile
+tier with `dir="auto"`.
 
 **`readingOrder="0"` is `Unset`, and that is the same argument `dir="auto"`
 got.** It is *context dependent*: it asks the application to take the direction

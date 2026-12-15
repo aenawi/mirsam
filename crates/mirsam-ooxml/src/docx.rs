@@ -38,7 +38,7 @@
 //! the column order from the layout somebody has just corrected. Everything
 //! inside one is skipped.
 //!
-//! ## `w:jc` is direction-relative, so this adapter never reports a hard left
+//! ## `w:jc` is direction-relative, so `right` on Arabic is the left edge
 //!
 //! The standard says the values of `w:jc/@w:val` "are always specified
 //! relative to the page, and do not change semantic from right-to-left and
@@ -52,16 +52,19 @@
 //! same pair ISO 29500 Strict later spelled `start` and `end`. Both forms are
 //! lowered to [`Alignment::Start`] and [`Alignment::End`] here, and
 //! consequently **no Word paragraph ever produces [`Alignment::Left`]**, so
-//! `alignment-incoherent` is structurally silent on DOCX. That is not a gap:
-//! a Word author cannot write the defect that rule reports, because the
-//! attribute they would have to write to do it is direction-relative. Arabic
-//! that starts on the wrong edge in Word is a `w:bidi` defect, and
-//! `direction-mismatch` and `direction-unset` are what report it.
+//! `alignment-incoherent` is structurally silent on DOCX. Mapping `left` onto
+//! [`Alignment::Left`] instead would manufacture it on every left-aligned
+//! Arabic paragraph in Word, which is invariant 2 — a rule firing on
+//! formatting the author chose — reached through the adapter rather than
+//! through the rule.
 //!
-//! Mapping `left` onto [`Alignment::Left`] instead would manufacture
-//! `alignment-incoherent` on every left-aligned Arabic paragraph in Word,
-//! which is invariant 2 — a rule firing on formatting the author chose —
-//! reached through the adapter rather than through the rule.
+//! **Arabic can still be laid out on the left in Word with its direction
+//! declared correctly, and `right` is the value that does it.** A paragraph
+//! carrying both `<w:bidi/>` and `<w:jc w:val="right"/>` reads as a request
+//! for the right edge and gets the left one, because the second is measured
+//! from the first. It arrives here as [`Alignment::End`], and `alignment-end`
+//! is the rule that reports it — or `alignment-unset`, where a style above the
+//! paragraph is what said so.
 //!
 //! ## What the paragraph does not state
 //!

@@ -12,10 +12,11 @@ Writes two documents:
       rather than only against packages a test built in memory.
 
   tests/fixtures/quarterly-review-correct.docx
-      The same document authored correctly: explicit `w:bidi` on every Arabic
-      paragraph, an Arabic language tag, a complex-script font wherever a
-      Latin one is set, a real numbered list instead of a typed glyph, no
-      controls, no presentation forms, and `w:bidiVisual` on the table.
+      The same document authored correctly: `w:bidi` on every Arabic
+      paragraph or on the style above it, the start edge, an Arabic tag, a
+      complex-script font wherever a Latin one is set, a real numbered list
+      instead of a typed glyph, no controls, no presentation forms, and
+      `w:bidiVisual` on the table.
       mirsam must leave it completely alone, which is what makes `audit`
       exit code 0 provable for `.docx` and not only for `.pptx`.
 
@@ -23,7 +24,8 @@ Both exercise Word's own chain, because a document that never inherits
 anything would let a broken `StyleSheet` pass: `Normal` states the document's
 right-to-left default, `EnglishBody` contradicts the Arabic under it — the
 ADR 0007 case, reported as an absent value and naming the style that supplied
-it — and `RtlTable` supplies a table's column order the table does not state.
+it — `ArabicBody` gets the direction right and the edge wrong, and `RtlTable`
+supplies a table's column order the table does not state.
 
 Written with Python's zipfile ON PURPOSE, for the reason
 `make-torture-fixture.py` gives: generating a fixture with the same `zip`
@@ -65,6 +67,7 @@ MIXED = "ارتفع الأداء بنسبة 25% في Q4 2026."
 ARABIC = "التقرير الفصلي للربع الرابع"
 HEADING = "ملخص تنفيذي"
 ENGLISH = "Revenue rose 25% in Q4 2026."
+ACRONYM_FIRST = "GPS يعتمد عليه النظام في تتبّع الشحنات."
 
 # Pasted out of a PDF: Arabic already shaped into presentation forms. It looks
 # right in the page and is unsearchable, uncopyable and un-reshapeable.
@@ -92,6 +95,11 @@ def escape(text: str) -> str:
 
 def p_pr(*, style=None, num=False, bidi=None, jc=None, run=""):
     """A `w:pPr` with its children in the order CT_PPrBase declares them.
+
+    `jc` is measured from `bidi`, not from the page: the side right-to-left
+    text starts on is `start`, which Word also spells `left`. `end` and
+    `right` are the left side of a right-to-left paragraph, and are written
+    below only where that is the defect.
 
     The sequence is not decoration: `w:pPr` is an `xsd:sequence`, so a
     `w:bidi` written after a `w:jc` is a document Word offers to repair, and
@@ -229,7 +237,7 @@ def style(style_id, name, *, kind="paragraph", based_on=None, p_props="", r_prop
 def styles_part():
     """The stylesheet both documents share.
 
-    Three of these are load-bearing rather than decoration:
+    Four of these are load-bearing rather than decoration:
 
     * `Normal` states the document's right-to-left default, so a correctly
       styled Arabic paragraph that writes nothing of its own is silent — the
@@ -237,6 +245,9 @@ def styles_part():
     * `EnglishBody` states the opposite under Arabic. Nobody aimed that at the
       text, so ADR 0007 reports it exactly as an absent value would be, naming
       the style.
+    * `ArabicBody` states the direction correctly and then `right`, which under
+      that direction is the left edge (ADR 0011). A paragraph naming it has
+      nothing of its own to be wrong about.
     * `RtlTable` supplies a table's column order, which is the case that made
       a container the first unit able to inherit its direction (PLAN §3.4).
     """
@@ -257,6 +268,8 @@ def styles_part():
                   r_props='<w:rFonts w:cs="Dubai"/>'),
             style("EnglishBody", "English Body", based_on="Normal",
                   p_props='<w:bidi w:val="0"/>'),
+            style("ArabicBody", "Arabic Body", based_on="Normal",
+                  p_props='<w:bidi w:val="1"/><w:jc w:val="right"/>'),
             style("RtlTable", "RTL Table", kind="table",
                   tbl_props='<w:bidiVisual w:val="1"/>'),
             style("PlainTable", "Plain Table", kind="table",
@@ -325,16 +338,16 @@ def defective_body():
                       complex_font="Dubai"),
             # A Latin font with the Arabic slot left empty: the Arabic renders
             # in whatever the application substitutes.
-            paragraph(ARABIC, bidi=True, jc="end", lang="ar-SA",
+            paragraph(ARABIC, bidi=True, jc="start", lang="ar-SA",
                       latin="Calibri"),
             # A glyph somebody typed where a list belongs.
-            paragraph(TYPED_BULLET, bidi=True, jc="end", lang="ar-SA",
+            paragraph(TYPED_BULLET, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
             # Explicit bidi controls smuggled into the text.
-            paragraph(CONTROLS, bidi=True, jc="end", lang="ar-SA",
+            paragraph(CONTROLS, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
             # Arabic pasted out of a PDF, already shaped.
-            paragraph(PRESHAPED, bidi=True, jc="end", lang="ar-SA",
+            paragraph(PRESHAPED, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
             # English, entirely undeclared, exactly as every document in the
             # world holds it. Reporting this would make the tool unusable.
@@ -342,8 +355,23 @@ def defective_body():
             # An Arabic table whose columns run left to right, and whose cells
             # are marked correctly — so the finding lands on the table and not
             # on the text inside it.
-            table(TABLE_CELLS, style="PlainTable", cell_bidi=True, cell_jc="end",
+            table(TABLE_CELLS, style="PlainTable", cell_bidi=True, cell_jc="start",
                   cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
+            # Right-to-left, and aligned right: both halves of "put the Arabic
+            # on the right" written out, which is how a generator gets it on
+            # the left. The direction is correct, so the text may have been
+            # placed there on purpose and `repair` moves it only when asked.
+            paragraph(ARABIC, bidi=True, jc="right", lang="ar-SA",
+                      complex_font="Dubai"),
+            # The same value with the direction wrong as well. This one is on
+            # the right today, and correcting the direction alone would move it
+            # to the left, so the two are always repaired together.
+            paragraph(ARABIC, style="EnglishBody", jc="right", lang="ar-SA",
+                      complex_font="Dubai"),
+            # And the same value in a style, on a paragraph that states nothing:
+            # a note, naming `ArabicBody`.
+            paragraph(ARABIC, style="ArabicBody", lang="ar-SA",
+                      complex_font="Dubai"),
         ]
     )
 
@@ -353,28 +381,32 @@ def correct_body():
     return "".join(
         [
             paragraph(HEADING, style="Heading1", lang="ar-SA"),
-            paragraph(ARABIC, bidi=True, jc="end", lang="ar-SA",
+            paragraph(ARABIC, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
-            paragraph(MIXED, bidi=True, jc="end", lang="ar-SA",
+            paragraph(MIXED, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
-            paragraph(ARABIC, bidi=True, jc="end", lang="ar-SA",
+            paragraph(ARABIC, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
-            paragraph(ARABIC, bidi=True, jc="end", lang="ar-SA",
+            paragraph(ARABIC, bidi=True, jc="start", lang="ar-SA",
                       latin="Calibri", complex_font="Dubai"),
             # The typed glyph replaced by the list Word draws itself.
             paragraph(TYPED_BULLET.removeprefix("• "), num=True, bidi=True,
-                      jc="end", lang="ar-SA", complex_font="Dubai"),
+                      jc="start", lang="ar-SA", complex_font="Dubai"),
             # The controls removed; the direction states what they were faking.
-            paragraph("ارتفع الأداء بنسبة 25%", bidi=True, jc="end",
+            paragraph("ارتفع الأداء بنسبة 25%", bidi=True, jc="start",
                       lang="ar-SA", complex_font="Dubai"),
             # The presentation forms normalised back to logical-order Arabic.
-            paragraph(ARABIC, bidi=True, jc="end", lang="ar-SA",
+            paragraph(ARABIC, bidi=True, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
             paragraph(ENGLISH, style="EnglishBody"),
             # The table's column order supplied by the style it names, which
             # is a choice the author made and not one the tool has to report.
-            table(TABLE_CELLS, style="RtlTable", cell_bidi=True, cell_jc="end",
+            table(TABLE_CELLS, style="RtlTable", cell_bidi=True, cell_jc="start",
                   cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
+            # Opens on a Latin word and states no direction of its own. `Normal`
+            # says which way it runs, so the first letter decides nothing.
+            paragraph(ACRONYM_FIRST, jc="start", lang="ar-SA",
+                      complex_font="Dubai"),
         ]
     )
 
@@ -527,8 +559,8 @@ def main():
         # is answered by `Normal`, which agrees with it — so the header is the
         # part that proves the reader looks past `document.xml` without adding
         # a finding of its own.
-        ("quarterly-review.docx", defective_body(), None, "end"),
-        ("quarterly-review-correct.docx", correct_body(), True, "end"),
+        ("quarterly-review.docx", defective_body(), None, "start"),
+        ("quarterly-review-correct.docx", correct_body(), True, "start"),
     ]:
         path = os.path.join(OUT_DIR, name)
         parts = write_package(path, body, header_bidi, header_jc)

@@ -26,6 +26,12 @@
 //! they happen to mean today. The conformance suite states that refusal for
 //! the reading side, and this is its writing half.
 //!
+//! It also means that writing `w:bidi` moves an `end`-aligned paragraph to the
+//! other side of the page. This module writes the fixes it is handed and does
+//! not second-guess them: `alignment-end` and `alignment-unset` are what
+//! propose the start edge beside such a direction, so that correcting one does
+//! not undo the other (ADR 0011 §3).
+//!
 //! ## `<w:bidi/>` is on, so left-to-right must be written out
 //!
 //! An `ST_OnOff` element with no `w:val` is true, which is the form Word

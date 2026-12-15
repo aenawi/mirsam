@@ -15,6 +15,20 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Added
 
+- **`alignment-end`.** Right-to-left text aligned to its *end* edge, which is
+  the left one, is reported as a warning. In Word that edge is what `right`
+  means: `w:jc` is measured from the paragraph's own `w:bidi`, so a document
+  that states both "right to left" and "right" reads as correct and is laid out
+  down the left side of the page. Nothing used to report it. CSS's
+  `text-align: end` is the same value and is reported the same way; PowerPoint
+  and Excel name physical edges and cannot state it.
+
+  The repair writes the start edge, and only under `--align`, because a
+  signature placed on the left on purpose is stored as the same value. Where a
+  style states the end edge instead of the paragraph, the finding is an
+  `alignment-unset` note that names the style. The reasoning, and what it costs,
+  is in [ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
+
 - **`mirsam-pdf`, the PDF object layer.** The package layer of a format that is
   not a package: both spellings of the cross-reference table, `/Prev` chains,
   hybrid-reference files, object streams, the general-purpose stream filters,
@@ -100,10 +114,10 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
   only where the sheet holds text in two or more columns, on the reasoning that
   made a text body a `Columns` container at `numCol >= 2` and not below it. A
   cell's `readingOrder` and `horizontal` are its own word, `cellStyleXfs` the
-  named style behind them, and the sheet supplies the reading order to any cell
-  that states none — which makes Excel the first format where a container is
-  also the chain above its cells, and it is the format's rule rather than the
-  adapter's.
+  named style behind them, and the sheet supplies the reading order to a cell
+  that states none, unless the cell opens on a letter of the other direction —
+  which makes Excel the first format where a container is also the chain above
+  its cells, and it is the format's rule rather than the adapter's.
 
   `readingOrder="0"` and `horizontal="general"` both come back `Unset`: the
   first is *context dependent*, the same guess-from-the-first-strong-character
@@ -602,6 +616,13 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Changed
 
+- **`repair` writes `ar-AE` where it used to write `ar-SA`.** This is the tag
+  that answers `language-missing`, on Arabic text with no language tag or a
+  non-Arabic one, and `--lang` still chooses another. Text already marked with
+  any `ar-*`, `ar-SA` included, is correct and is left alone.
+- **`Alignment::is_rtl_coherent` answers `false` for `End`.** It called every
+  direction-relative alignment legitimate, and the end edge of right-to-left
+  text is the left one.
 - **`--version` carries attribution, and a bare invocation prints help.** The
   long form names the copyright holder, the licence and the repository;
   `-V` stays the bare `mirsam 0.1.0`, so anything parsing it is unaffected. The
@@ -671,12 +692,13 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
   the variant; `Resolved::effective`, `is_unset` and `is_explicit` are
   unchanged, and `origin()` and `is_inherited()` are new.
 
-- **`direction-mismatch` does not judge an inherited direction.** It reports a
-  direction the author wrote, or — where none is written — what the renderer
-  would auto-detect, as it always has. Feeding it the resolved chain instead
-  would turn five of `quarterly-report.pptx`'s warnings into errors on the
-  strength of a template default; those paragraphs are reported by
-  `direction-unset` at warning severity, naming the master (ADR 0007 §3).
+- **`direction-mismatch` does not report an inherited direction.** It reports a
+  direction the author wrote, or — where none is written, and none that agrees
+  with the text is inherited — what the renderer would auto-detect. Judging by
+  an inherited direction that contradicts the text would turn five of
+  `quarterly-report.pptx`'s warnings into errors on the strength of a template
+  default; those paragraphs are reported by `direction-unset` at warning
+  severity, naming the master (ADR 0007 §3).
 
 - `pptx::scan_xml` resolves nothing, because a caller holding one part has no
   package and so no chain. `pptx::scan_xml_with` takes a `StyleIndex` for
@@ -694,6 +716,35 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Fixed
 
+- **Correct text was blocked for opening on a word of the other script.** An
+  Arabic sentence beginning with "GPS" was a `direction-mismatch` error when its
+  right-to-left direction came from a Word style, a slide master or the page
+  around it, and so was an English sentence opening on an Arabic name. The rule
+  set every inherited direction aside and guessed from the first letter, which
+  is what a renderer does only when nothing states one. An inherited direction
+  that agrees with the text is now the one the text is judged by.
+  `isolation-missing` made the same guess, so in such a paragraph it reported
+  runs that were fine and missed runs that were not. The Word and HTML documents
+  the tool must leave alone each carry a sentence like this now.
+
+  Two cases still go by the first letter, because the application does: a CSS
+  box under `unicode-bidi: plaintext`, and an Excel cell that states no reading
+  order. The second follows Microsoft's notes on the format and has not been
+  checked in Excel. A `direction-unset` finding on either no longer names the
+  page or the sheet where that is not what orders the text.
+- **`repair` moved text to the other side of the page in Word.** Arabic aligned
+  `right` with no `w:bidi` is on the right edge. Writing the missing direction
+  turned that same `right` into the left edge, and the audit of the repaired
+  copy reported it clean. A mostly English sentence wrongly declared
+  right-to-left was moved the opposite way. The start edge is now written
+  together with the direction wherever the text would otherwise move, whether
+  the paragraph states the alignment itself or takes it from a style. It does
+  not need `--align`, because the text stays where its author put it.
+- **The Word corpus aligned its correct Arabic to the wrong edge.**
+  `quarterly-review-correct.docx`, the document the tool must leave alone,
+  stated `end` on its Arabic paragraphs. It states `start` now, and
+  `quarterly-review.docx` gains the three cases above: the end edge under a
+  correct direction, under a wrong one, and from a style.
 - **`make validate-fixtures` reported a part that was there (#21).**
   `check_container` unquoted a relationship target and then looked for the
   result among the *raw* ZIP item names, so every percent-encoded part looked

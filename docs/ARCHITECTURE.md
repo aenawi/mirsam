@@ -69,6 +69,13 @@ That false positive is what drives users to disable the tool.
 Adapters are responsible for resolving the inheritance chain. Rules are
 responsible for distinguishing the three states.
 
+An adapter answers `Inherited` only for a value the reader gets, because the
+rules judge the text by it. A value above the unit that the renderer does not
+use for it is `Unset`: a page's direction over a CSS box that is under
+`unicode-bidi: plaintext` and opens on a letter of the other direction, or, by
+Microsoft's notes on the format, a worksheet's over an Excel cell that opens on
+one (NOT RUN in Excel).
+
 Resolving a value is not the same as establishing that anyone chose it, which
 is the distinction [ADR 0007](adr/0007-an-inherited-default-is-not-a-choice.md)
 draws: **an inherited value is evidence of a choice only where it agrees with
@@ -217,8 +224,9 @@ crates/
                    DocumentReader and DocumentWriter
     workbook.rs    Excel's chain, which starts outside the cell: cellXfs is
                    the record @s names, cellStyleXfs the named style behind
-                   it, and sheetView/@rightToLeft the sheet's word for every
-                   cell that states no reading order of its own
+                   it, and sheetView/@rightToLeft the sheet's word for a
+                   cell that states no reading order of its own and opens on
+                   a letter that agrees
     sheet.rs       SpreadsheetML's repair vocabulary, and the one that has to
                    *append*: a format record is shared between cells, so a
                    repair clones it and repoints one @s rather than
