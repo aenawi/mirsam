@@ -17,9 +17,10 @@
 //! There is no `<paragraph>` element. What a reader sees as a paragraph is a
 //! *block box* with text directly in it, so that is what this adapter emits:
 //! every block-level element, carrying the text of its inline content and
-//! stopping at the next block-level element inside it. `<div>Hello <b>you</b>
-//! <p>Again</p></div>` is two units — `Hello you` and `Again` — which is two
-//! boxes on the screen and two runs of text a direction can be wrong about.
+//! stopping at the next block-level element inside it.
+//! `<div>Hello <b>you</b> <p>Again</p></div>` is two units — `Hello you` and
+//! `Again` — which is two boxes on the screen and two runs of text a direction
+//! can be wrong about.
 //!
 //! A `<table>` is a container in HTML exactly as it is in the other two
 //! formats, and `<th>`/`<td>` paragraphs inside it stay units in their own
