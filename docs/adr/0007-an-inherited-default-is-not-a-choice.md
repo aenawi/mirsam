@@ -117,6 +117,20 @@ anyone chose it.**
    inherited `End` on right-to-left text is reported by `alignment-unset`, as an
    inherited `Left` is.
 
+   **Corrected, 2026-12-15.** The code did not do this for text that opens on a
+   letter of the other direction. It set every inherited direction aside in
+   favour of auto-detection, which §3 asks for only where the two disagree, so
+   an Arabic sentence opening on "GPS" was a `direction-mismatch` error under a
+   template that lays it out correctly. An inherited direction that agrees is
+   now the one the rules judge by.
+
+   That makes `Inherited` a claim about what the reader gets, and an adapter may
+   answer it only where the reader gets it. A CSS box under
+   `unicode-bidi: plaintext` is ordered by its first strong letter, and so, by
+   Microsoft's notes on the format, is an Excel cell that states no reading
+   order. Where that letter disagrees with the page or the sheet, both come back
+   `Unset`.
+
    This is `ROADMAP.md`'s "done when" and the second half of #8, and it is
    what makes M2 worth shipping: the three RTL-mastered corpus decks must get
    quieter, and `quarterly-report.pptx` must not.

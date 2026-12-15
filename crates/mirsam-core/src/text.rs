@@ -53,7 +53,9 @@ impl fmt::Display for Origin {
 pub enum Resolved<T> {
     /// Set directly on this unit.
     Explicit(T),
-    /// Not set here, but supplied by the named ancestor.
+    /// Not set here, but supplied by the named ancestor, and what the reader
+    /// gets. A value above the unit that the renderer does not use for it is
+    /// not inherited by it: that is [`Resolved::Unset`] (ADR 0007 §4).
     Inherited(T, Origin),
     /// Not set anywhere in the chain. The renderer falls back to its own default.
     Unset,

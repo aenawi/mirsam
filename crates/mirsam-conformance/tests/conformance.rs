@@ -58,6 +58,12 @@ const MIXED: &str = "ارتفع الأداء بنسبة 25% في Q4 2026.";
 /// touch.
 const ENGLISH: &str = "Performance rose in the fourth quarter";
 
+/// Arabic that opens on a Latin acronym, and English that opens on an Arabic
+/// name. A renderer that guesses from the first strong letter guesses wrong
+/// about both, which matters exactly where nothing has told it the answer.
+const ACRONYM_FIRST: &str = "GPS يعتمد عليه النظام في تتبّع الشحنات";
+const ARABIC_FIRST: &str = "قطاع الطاقة revenue rose in the fourth quarter";
+
 // ------------------------------------------------------- the shared situation
 
 /// One paragraph, stated in the shared model rather than in either format's
@@ -1107,10 +1113,21 @@ impl Styles {
     }
 
     /// The part, with the named cell style the chain states.
+    ///
+    /// The direction is stated here as well as on the sheet, because the sheet
+    /// alone does not settle it: a cell that names no reading order goes by the
+    /// character it opens on. The style is the source above a cell that answers
+    /// for it whatever it holds.
     fn part(&self, chain: &Chain) -> Result<String, Inexpressible> {
         let mut alignment = String::new();
         if let Some(value) = chain.alignment {
             alignment.push_str(&format!(r#" horizontal="{}""#, Xlsx::horizontal(value)?));
+        }
+        if let Some(direction) = chain.direction {
+            alignment.push_str(&format!(
+                r#" readingOrder="{}""#,
+                Xlsx::reading_order(direction)
+            ));
         }
         let named = if alignment.is_empty() {
             r#"<xf numFmtId="0" fontId="0"/>"#.to_string()
@@ -2040,14 +2057,27 @@ fn an_arabic_table_that_states_its_column_order_is_silent_in_every_format() {
 fn a_chain_that_agrees_with_the_text_silences_the_finding_in_every_format() {
     // ADR 0007's first half: a right-to-left chain over Arabic is the template
     // doing its job, and reporting it is the false positive that motivated
-    // `Resolved` in the first place.
-    let doc = Document::one(
-        Paragraph::of(ARABIC)
-            .language("ar-SA")
-            .complex_font("Dubai"),
-    )
-    .under(Chain::stating(Direction::Rtl).and_alignment(Alignment::Center));
-    assert_eq!(agree_on(&doc), Vec::<&str>::new());
+    // `Resolved` in the first place. The letter the text opens on changes
+    // nothing: with a direction supplied, nobody is guessing from it.
+    for (text, direction) in [
+        (ARABIC, Direction::Rtl),
+        (ACRONYM_FIRST, Direction::Rtl),
+        (ARABIC_FIRST, Direction::Ltr),
+    ] {
+        let doc = Document::one(Paragraph::of(text).language("ar-SA").complex_font("Dubai"))
+            .under(Chain::stating(direction).and_alignment(Alignment::Center));
+        assert_eq!(agree_on(&doc), Vec::<&str>::new(), "{text}");
+    }
+}
+
+#[test]
+fn text_that_opens_on_the_other_script_is_an_error_where_nothing_states_its_direction() {
+    // The same two sentences with nothing above them. Now the first letter does
+    // decide, and decides wrongly, and the two resolved orders prove it.
+    for text in [ACRONYM_FIRST, ARABIC_FIRST] {
+        let doc = Document::one(Paragraph::of(text).language("ar-SA").complex_font("Dubai"));
+        assert!(agree_on(&doc).contains(&"direction-mismatch"), "{text}");
+    }
 }
 
 #[test]

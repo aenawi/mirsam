@@ -158,6 +158,31 @@ fn dir_auto_stops_the_inheritance_it_overrides() {
     assert!(unit(&units, ARABIC).props.direction.is_unset());
 }
 
+/// `unicode-bidi: plaintext` lays a box's own text out by its first strong
+/// letter, whatever `direction` the box has. A direction handed down to it is
+/// the one the reader gets only where that letter agrees.
+#[test]
+fn plaintext_overrules_the_direction_a_box_is_handed() {
+    const ACRONYM_FIRST: &str = "GPS يعتمد عليه النظام في تتبّع الشحنات";
+    for (body, handed_down) in [
+        (format!(r#"<p class="any">{ACRONYM_FIRST}</p>"#), false),
+        (format!(r#"<p class="any">{ARABIC}</p>"#), true),
+        (format!("<p>{ACRONYM_FIRST}</p>"), true),
+        // Not an inherited property: it is about the box that states it.
+        (
+            format!(r#"<div class="any"><p>{ACRONYM_FIRST}</p></div>"#),
+            true,
+        ),
+    ] {
+        let units = scan(&format!(
+            r#"<style>.any {{ unicode-bidi: plaintext }}</style><body dir="rtl">{body}</body>"#
+        ));
+        let direction = &units[0].props.direction;
+        assert_eq!(direction.is_inherited(), handed_down, "{body}");
+        assert_eq!(direction.is_unset(), !handed_down, "{body}");
+    }
+}
+
 #[test]
 fn a_stylesheet_still_beats_dir_auto() {
     let units = scan(&format!(

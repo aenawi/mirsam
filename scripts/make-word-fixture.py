@@ -12,8 +12,8 @@ Writes two documents:
       rather than only against packages a test built in memory.
 
   tests/fixtures/quarterly-review-correct.docx
-      The same document authored correctly: explicit `w:bidi` on every Arabic
-      paragraph, the start edge stated on it, an Arabic language tag, a
+      The same document authored correctly: `w:bidi` on every Arabic
+      paragraph or on the style above it, the start edge, an Arabic tag, a
       complex-script font wherever a Latin one is set, a real numbered list
       instead of a typed glyph, no controls, no presentation forms, and
       `w:bidiVisual` on the table.
@@ -67,6 +67,7 @@ MIXED = "ارتفع الأداء بنسبة 25% في Q4 2026."
 ARABIC = "التقرير الفصلي للربع الرابع"
 HEADING = "ملخص تنفيذي"
 ENGLISH = "Revenue rose 25% in Q4 2026."
+ACRONYM_FIRST = "GPS يعتمد عليه النظام في تتبّع الشحنات."
 
 # Pasted out of a PDF: Arabic already shaped into presentation forms. It looks
 # right in the page and is unsearchable, uncopyable and un-reshapeable.
@@ -402,6 +403,10 @@ def correct_body():
             # is a choice the author made and not one the tool has to report.
             table(TABLE_CELLS, style="RtlTable", cell_bidi=True, cell_jc="start",
                   cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
+            # Opens on a Latin word and states no direction of its own. `Normal`
+            # says which way it runs, so the first letter decides nothing.
+            paragraph(ACRONYM_FIRST, jc="start", lang="ar-SA",
+                      complex_font="Dubai"),
         ]
     )
 

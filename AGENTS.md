@@ -105,7 +105,8 @@ names its cell in `location.container`: `table 1 row 2 cell 3`.
 than the adapter's.** PowerPoint and Word do not make a cell's text inherit its
 table's column order; `rightToLeft` is *also* the reading order every cell in
 the sheet falls back to, so an Excel cell that states no `readingOrder` of its
-own comes back `Inherited` naming the worksheet.
+own comes back `Inherited` naming the worksheet — unless it opens on a letter
+of the other direction, as below.
 
 A container's direction can be inherited — a Word table style states
 `w:bidiVisual` — and is judged the way any inherited value is: silent where it
@@ -155,6 +156,11 @@ Five things to know before reading a workbook's report:
   its table's column order; `rightToLeft` is also the reading order every cell
   in the sheet falls back to, so a cell stating no `readingOrder` comes back
   `Inherited` naming the worksheet part, and ADR 0007 judges it from there.
+  A cell that opens on a letter of the other direction comes back unset
+  instead: by Microsoft's notes on the format, Excel orders a cell with no
+  stated reading order by its first character (NOT RUN in Excel). So Arabic
+  opening on "GPS" is an error in a right-to-left sheet and correct under a
+  right-to-left Word style, slide master or page.
 - **`readingOrder="0"` and `horizontal="general"` both come back unset.** The
   first is *context dependent* — the same guess-from-the-first-strong-character
   `dir="auto"` asks for. The second is Excel's default chosen by the cell's
@@ -251,6 +257,8 @@ Three consequences worth knowing before you read a report:
   the browser to guess from the first strong character, which is what `Unset`
   means. It gets `مرحبا 2026` right and `2026 مرحبا` wrong, so a paragraph is
   correct under it by luck of today's text. A **warning**, the fragile tier.
+  `unicode-bidi: plaintext` makes the same guess, so a box under it that opens
+  on a letter of the other direction is unset too, whatever the page says.
 - **`complex-font-missing` never fires on HTML, and that is correct.** CSS
   gives an element one `font-family` for every script, not OOXML's Latin and
   complex-script pair, so a filled Latin slot beside an empty Arabic one is a
@@ -516,6 +524,9 @@ Change either and run `make golden`.
    default nobody aimed at the text — an English master's `rtl="0" algn="l"`
    under Arabic — and is reported exactly as an absent one is.
    [ADR 0007](docs/adr/0007-an-inherited-default-is-not-a-choice.md).
+   The rules judge text by an inherited direction that agrees with it, so an
+   adapter answers `Inherited` only for a value the reader gets. One the
+   renderer passes over for that unit is `Unset`.
    The agreement test is stated for direction and alignment. It has nothing to
    decide for the complex-script font slot, whose rule asks only whether *a*
    font is named, and so nothing there is resolved that could make the tool

@@ -21,8 +21,9 @@
 //!    which is the `Normal` style in almost every workbook. A value from here
 //!    is [`Resolved::Inherited`] naming `xl/styles.xml`.
 //! 3. For direction only, `sheetView/@rightToLeft`, read by [`crate::xlsx`]
-//!    from the worksheet part and passed in: it is the sheet's word for every
-//!    cell in it, and it is [`Resolved::Inherited`] naming the sheet.
+//!    from the worksheet part and passed in for the cells it answers for: it
+//!    is [`Resolved::Inherited`] naming the sheet. Which cells those are is
+//!    that module's to say, because it goes by the cell's text.
 //!
 //! ## `applyAlignment` and `applyFont` are read, and that is the cautious way
 //!
@@ -281,9 +282,10 @@ impl Workbook {
     /// The direction governing a cell, given the sheet it sits in.
     ///
     /// `sheet_direction` is the worksheet's `sheetView/@rightToLeft` with the
-    /// part that stated it, which [`crate::xlsx`] has already read; passing it
-    /// in rather than reaching for it keeps this module free of any element a
-    /// worksheet declares.
+    /// part that stated it, or `None` where the sheet does not answer for this
+    /// cell. [`crate::xlsx`] has already read it; passing it in rather than
+    /// reaching for it keeps this module free of any element a worksheet
+    /// declares.
     pub fn direction(
         &self,
         style: usize,

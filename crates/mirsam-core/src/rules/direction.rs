@@ -7,20 +7,29 @@ use crate::fix::Fix;
 use crate::script;
 use crate::text::{Alignment, Direction, Origin, Resolved, TextUnit, UnitKind};
 
-/// The direction these rules judge: the one written on the paragraph, or —
-/// where none is — UAX#9's first-strong auto-detection.
+/// The direction these rules judge: the one written on the paragraph, the one
+/// it inherits where that agrees with the text, or — failing both — UAX#9's
+/// first-strong auto-detection.
+///
+/// An inherited direction that agrees is what the reader gets, and is right
+/// whatever letter the text opens on (ADR 0007 §4). Auto-detection calls an
+/// Arabic sentence opening on "GPS" left-to-right, and judging it by that
+/// would report an error on a line its template lays out correctly.
 ///
 /// Deliberately *not* `Resolved::effective`, which would hand back an
-/// inherited value too. Resolving the chain says what the reader will see; it
-/// does not say that anyone wrote a direction here, and an English template's
-/// untouched `rtl="0"` is not a claim about the Arabic under it. Feeding it to
-/// `direction-mismatch` would turn a deck's warnings into errors on the
-/// strength of a template default. A contradicting inherited value is
-/// `direction-unset`'s finding, at the severity an absent one carries
-/// (ADR 0007 §3).
+/// inherited value that contradicts the text too. Resolving the chain says
+/// what the reader will see; it does not say that anyone wrote a direction
+/// here, and an English template's untouched `rtl="0"` is not a claim about
+/// the Arabic under it. Feeding it to `direction-mismatch` would turn a deck's
+/// warnings into errors on the strength of a template default. A contradicting
+/// inherited value is `direction-unset`'s finding, at the severity an absent
+/// one carries (ADR 0007 §3).
 pub(super) fn judged_direction(unit: &TextUnit) -> Direction {
     match unit.props.direction {
         Resolved::Explicit(direction) => direction,
+        Resolved::Inherited(direction, _) if direction == bidi::dominant_direction(&unit.text) => {
+            direction
+        }
         _ => bidi::auto_direction(&unit.text),
     }
 }
@@ -97,10 +106,11 @@ impl Rule for DirectionMismatch {
             visual_declared: Some(bidi::resolve(&unit.text, actual).visual),
             visual_expected: Some(bidi::resolve(&unit.text, expected).visual),
             offenders: Vec::new(),
-            // The direction this rule judges is one the author wrote or the
-            // renderer's own auto-detection. Neither has a part to name, and
-            // naming one the rule did not consult would be worse than naming
-            // none.
+            // The direction a finding here is about is one the author wrote
+            // or the renderer's own auto-detection: an inherited one is judged
+            // only where it agrees, and then there is no finding. Neither has
+            // a part to name, and naming one the rule did not consult would be
+            // worse than naming none.
             inherited_from: None,
         };
 
@@ -121,8 +131,8 @@ impl Rule for DirectionMismatch {
         }
 
         // Same order either way. Only a direction the author *wrote* is
-        // reported: an absent one is `direction-unset`'s business, and an
-        // inherited one is the container's design.
+        // reported: an absent one is `direction-unset`'s business, and so is
+        // an inherited one that contradicts the text.
         let Resolved::Explicit(declared) = unit.props.direction else {
             return Vec::new();
         };
@@ -186,9 +196,8 @@ impl Rule for DirectionUnset {
             return Vec::new();
         }
         // Already reported, with both renderings as evidence, by
-        // DirectionMismatch: with nothing written here it judges the
-        // auto-detected direction, which is what an unset paragraph gets and
-        // what an inherited one gets too (ADR 0007 §3).
+        // DirectionMismatch: with nothing written here, and nothing inherited
+        // that agrees, it judges the auto-detected direction (ADR 0007 §3).
         if bidi::order_differs(&unit.text, judged_direction(unit), expected) {
             return Vec::new();
         }
@@ -1146,14 +1155,56 @@ mod direction_tier_tests {
     #[test]
     fn an_inherited_direction_that_agrees_with_the_text_is_silent() {
         // The case invariant 2 was written to protect: Arabic under an Arabic
-        // master, which no rule may report.
-        let u = unit("التقرير الفصلي", inherited(Direction::Rtl));
-        assert!(DirectionUnset.check(&u).is_empty(), "{u:#?}");
-        assert!(DirectionMismatch.check(&u).is_empty(), "{u:#?}");
+        // master, which no rule may report, and English under an English one.
+        // The second of each pair opens on a word of the other script. Its
+        // auto-detected direction is the wrong one, and nobody is
+        // auto-detecting: the master said which way it runs.
+        for (text, direction) in [
+            ("التقرير الفصلي", Direction::Rtl),
+            ("GPS يعتمد عليه النظام في تتبّع الشحنات", Direction::Rtl),
+            ("Quarterly report", Direction::Ltr),
+            (
+                "قطاع الطاقة revenue rose in the fourth quarter",
+                Direction::Ltr,
+            ),
+        ] {
+            let u = unit(text, inherited(direction));
+            assert!(DirectionUnset.check(&u).is_empty(), "{u:#?}");
+            assert!(DirectionMismatch.check(&u).is_empty(), "{u:#?}");
+        }
+    }
 
-        // And the same for English under an English master.
-        let english = unit("Quarterly report", inherited(Direction::Ltr));
-        assert!(DirectionUnset.check(&english).is_empty());
+    #[test]
+    fn an_inherited_contradiction_gets_the_verdict_an_absent_direction_gets() {
+        // ADR 0007 §3, for every way the first letter and the rest of the text
+        // can disagree. Only an inherited direction that agrees with the text
+        // may change what is said about it.
+        let verdict = |text: &str, direction: Resolved<Direction>| {
+            let u = unit(text, direction);
+            let mut found = DirectionMismatch.check(&u);
+            found.extend(DirectionUnset.check(&u));
+            found
+                .iter()
+                .map(|d| (d.rule, d.severity))
+                .collect::<Vec<_>>()
+        };
+        for (text, contrary) in [
+            ("التقرير الفصلي", Direction::Ltr),
+            ("ارتفع الأداء بنسبة 25% في Q4 2026.", Direction::Ltr),
+            ("GPS يعتمد عليه النظام في تتبّع الشحنات", Direction::Ltr),
+            (
+                "Revenue for قطاع الطاقة rose in the fourth quarter",
+                Direction::Rtl,
+            ),
+            (
+                "قطاع الطاقة revenue rose in the fourth quarter",
+                Direction::Rtl,
+            ),
+        ] {
+            let absent = verdict(text, Resolved::Unset);
+            assert_eq!(absent.len(), 1, "{text}: {absent:?}");
+            assert_eq!(verdict(text, inherited(contrary)), absent, "{text}");
+        }
     }
 
     #[test]

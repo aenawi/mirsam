@@ -114,10 +114,10 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
   only where the sheet holds text in two or more columns, on the reasoning that
   made a text body a `Columns` container at `numCol >= 2` and not below it. A
   cell's `readingOrder` and `horizontal` are its own word, `cellStyleXfs` the
-  named style behind them, and the sheet supplies the reading order to any cell
-  that states none — which makes Excel the first format where a container is
-  also the chain above its cells, and it is the format's rule rather than the
-  adapter's.
+  named style behind them, and the sheet supplies the reading order to a cell
+  that states none, unless the cell opens on a letter of the other direction —
+  which makes Excel the first format where a container is also the chain above
+  its cells, and it is the format's rule rather than the adapter's.
 
   `readingOrder="0"` and `horizontal="general"` both come back `Unset`: the
   first is *context dependent*, the same guess-from-the-first-strong-character
@@ -692,12 +692,13 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
   the variant; `Resolved::effective`, `is_unset` and `is_explicit` are
   unchanged, and `origin()` and `is_inherited()` are new.
 
-- **`direction-mismatch` does not judge an inherited direction.** It reports a
-  direction the author wrote, or — where none is written — what the renderer
-  would auto-detect, as it always has. Feeding it the resolved chain instead
-  would turn five of `quarterly-report.pptx`'s warnings into errors on the
-  strength of a template default; those paragraphs are reported by
-  `direction-unset` at warning severity, naming the master (ADR 0007 §3).
+- **`direction-mismatch` does not report an inherited direction.** It reports a
+  direction the author wrote, or — where none is written, and none that agrees
+  with the text is inherited — what the renderer would auto-detect. Judging by
+  an inherited direction that contradicts the text would turn five of
+  `quarterly-report.pptx`'s warnings into errors on the strength of a template
+  default; those paragraphs are reported by `direction-unset` at warning
+  severity, naming the master (ADR 0007 §3).
 
 - `pptx::scan_xml` resolves nothing, because a caller holding one part has no
   package and so no chain. `pptx::scan_xml_with` takes a `StyleIndex` for
@@ -715,6 +716,22 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Fixed
 
+- **Correct text was blocked for opening on a word of the other script.** An
+  Arabic sentence beginning with "GPS" was a `direction-mismatch` error when its
+  right-to-left direction came from a Word style, a slide master or the page
+  around it, and so was an English sentence opening on an Arabic name. The rule
+  set every inherited direction aside and guessed from the first letter, which
+  is what a renderer does only when nothing states one. An inherited direction
+  that agrees with the text is now the one the text is judged by.
+  `isolation-missing` made the same guess, so in such a paragraph it reported
+  runs that were fine and missed runs that were not. The Word and HTML documents
+  the tool must leave alone each carry a sentence like this now.
+
+  Two cases still go by the first letter, because the application does: a CSS
+  box under `unicode-bidi: plaintext`, and an Excel cell that states no reading
+  order. The second follows Microsoft's notes on the format and has not been
+  checked in Excel. A `direction-unset` finding on either no longer names the
+  page or the sheet where that is not what orders the text.
 - **`repair` moved text to the other side of the page in Word.** Arabic aligned
   `right` with no `w:bidi` is on the right edge. Writing the missing direction
   turned that same `right` into the left edge, and the audit of the repaired

@@ -498,6 +498,13 @@ untouched `rtl="0"`. Those paragraphs really do render in the wrong order, so
 the tool now says so at warning rather than error severity, naming the master.
 `--strict` still blocks on them.
 
+**Corrected, 2026-12-15.** It cost more than that. An inherited direction that
+*agrees* with the text was set aside with the rest, so Arabic opening on a Latin
+word was an error under a template that lays it out correctly.
+`judged_direction` now uses that one, and falls back to auto-detection only for
+one that contradicts the text, which is all §3 asks
+([ADR 0007 §4](adr/0007-an-inherited-default-is-not-a-choice.md)).
+
 ### 2.3 List levels and theme fonts `[x]`
 Both walk the chain 2.2 built. A style source now states its properties nine
 times over — `a:lvl1pPr` … `a:lvl9pPr` — and a paragraph's `a:pPr/@lvl`
@@ -1568,6 +1575,17 @@ to when its own format record states none. So a cell with no `readingOrder`
 resolves to the sheet's, `Inherited` naming the worksheet part, and ADR 0007
 judges it from there — silent where it agrees with the text, reported as an
 absent value where it contradicts it.
+
+**Corrected, 2026-12-15.** Only where the cell opens on a letter of the same
+direction. Excel reads an absent `readingOrder` as `0`
+([MS-OI29500](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/e4ad6e3e-7702-4dbe-8c44-f5a4c686c440)
+§2.1.693), and `0` goes by the cell's first character, so an Arabic cell opening
+on "GPS" is `Unset` in a right-to-left sheet and is still an error there.
+**NOT RUN** in Excel. The standard also says a right-to-left sheet displays its
+cells "in the Right to Left format", and does not say which of the two wins. If
+the first character does, the sheet orders no cell's text at all, and every
+Arabic cell that leaves its reading order to the sheet belongs on the fragile
+tier with `dir="auto"`.
 
 **`readingOrder="0"` is `Unset`, and that is the same argument `dir="auto"`
 got.** It is *context dependent*: it asks the application to take the direction
