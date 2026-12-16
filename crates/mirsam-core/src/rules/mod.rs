@@ -142,6 +142,7 @@ impl Engine {
                 }),
                 Box::new(isolation::BidiOverride),
                 Box::new(isolation::IsolationMissing),
+                Box::new(isolation::RunDirection),
                 Box::new(direction::DirectionMismatch),
                 Box::new(direction::DirectionUnset),
                 Box::new(direction::AlignmentIncoherent),
@@ -160,6 +161,7 @@ impl Engine {
                 Box::new(typography::ComplexFontMissing {
                     typeface: options.complex_font.clone(),
                 }),
+                Box::new(typography::ComplexFormatMissing),
                 Box::new(typography::LiteralBullet {
                     convert: options.convert_bullets,
                 }),

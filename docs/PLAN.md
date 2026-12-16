@@ -652,6 +652,13 @@ stating `w:bidi` and `right`, and correct in everything else, audited clean and
 was laid out on the left. `alignment-end` reports it now
 ([ADR 0011](adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md)).
 
+**Extended, 2026-12-16.** The reader judged a paragraph as a whole and took
+nothing from its runs but their language and font. It now reads what each run
+states about its own order and formatting, because `w:rtl` on a run decides both:
+which way its spaces go, and whether `w:szCs` or `w:sz` is the size it is drawn
+at. `complex-format-missing` and `run-direction` are the rules over it
+([ADR 0012](adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md)).
+
 Three smaller decisions, each of which is a defect if taken the other way.
 `<w:bidi/>` with no `w:val` is *on*, which is the form Word writes far more
 often than `w:val="1"`; reading a missing attribute as false would report
@@ -958,6 +965,14 @@ missed it: writing `w:bidi` over an `end` alignment moves the text to the other
 side of the page. A paragraph aligned `right` with no direction was repaired
 onto the left edge and then audited clean. The rules now propose the start edge
 with the direction (ADR 0011 §3), and the writer is unchanged.
+
+**Extended, 2026-12-16.** Two repairs are to a run and not to its paragraph. One
+writes `w:szCs`, `w:bCs` and `w:iCs` on the runs that stated only the Latin
+three. The other takes an English phrase out of a run marked `w:rtl`, and is the
+first repair that changes how many runs a paragraph has: the run is split, each
+piece keeps a copy of its properties, and the phrase's says
+`<w:rtl w:val="0"/>`. Both happen before any text is edited, because they name
+their runs by offsets into the text as it was read (ADR 0012).
 
 **Two refusals, both the format's.** A *physical* edge is not something a Word
 paragraph can state, which is the refusal the conformance suite already
@@ -1459,6 +1474,13 @@ byte offsets into the text the report shows, the same coordinates
 `tatweel-padding` already gives its offenders. It is empty for both OOXML
 adapters, and empty means *nothing was said*, not *one plain run*: an adapter
 that states nothing leaves both rules silent rather than answering for it.
+
+**Corrected, 2026-12-16.** Word states two things of this kind. `w:rtl` on a run
+decides which way the spaces and punctuation in it go, and the Word adapter
+reports that now ([ADR 0012](adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md)).
+`w:bdo` imposes an order outright, exactly as `<bdo>` does. Nothing reads it yet,
+so `bidi-override` misses one in a `.docx`. That is a gap in the adapter and not
+a refusal of the format.
 
 **`bidi-override` and `bidi-control` are one defect in two spellings.**
 `<bdo dir="rtl">` and an embedded U+202E give the same instruction — lay these

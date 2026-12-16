@@ -22,6 +22,7 @@ body { font-family: Dubai, sans-serif; }
 .stray { text-align: left; }
 .note { margin-left: 2rem; }
 .row { display: flex; flex-direction: row-reverse; }
+.form td { text-align: end; }
 </style>
 </head>
 <body class="rtl">
@@ -83,6 +84,15 @@ body { font-family: Dubai, sans-serif; }
 <table dir="ltr">
 <tr><th>المؤشر</th><th>الربع</th></tr>
 <tr><td>الإيرادات</td><td>الرابع</td></tr>
+</table>
+
+<!-- alignment-unset, four times: a stylesheet puts every cell at its end edge,
+     which on this page is the left one. The Arabic is on the wrong side by
+     itself. The number and the empty cell say nothing on their own, and are
+     reported for standing with it. -->
+<table class="form">
+<tr><td>هامش الربح</td><td>30%</td></tr>
+<tr><td>ملاحظات</td><td></td></tr>
 </table>
 
 <!-- English, correctly marked: the tool must not touch it. -->

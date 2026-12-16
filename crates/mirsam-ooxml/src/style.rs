@@ -67,6 +67,20 @@
 //! paragraph that already has one, so a style that supplies a list can only
 //! ever remove a finding.
 //!
+//! ## What a run is drawn with
+//!
+//! Word formats a run twice over, `w:sz` beside `w:szCs` and `w:b` beside
+//! `w:bCs`, and `w:rtl` or `w:cs` on the run decides which half is used.
+//! [`StyleSheet::resolve_run`] answers, for one run, whether the second half is,
+//! and what it comes to. The first half is never resolved here, for the Latin
+//! slot's reason above: what a style says about Latin text is not something
+//! anybody asked of this run.
+//!
+//! `w:bCs` and `w:iCs` do not follow the nearest source the way everything else
+//! here does. They are *toggle properties* ([ECMA-376] Part 1 §17.7.3): a
+//! character style saying bold inside a paragraph style saying bold comes out
+//! regular. `w:rtl`, `w:cs` and `w:szCs` are not on that list.
+//!
 //! ## Theme fonts
 //!
 //! `w:rFonts/@w:cstheme` names a slot of the theme's `a:fontScheme` rather
@@ -84,7 +98,7 @@
 //! [ECMA-376]: https://ecma-international.org/publications-and-standards/standards/ecma-376/
 
 use mirsam_core::error::{Error, Result};
-use mirsam_core::text::{Alignment, Bullet, Direction, Origin, Properties, Resolved};
+use mirsam_core::text::{Alignment, Bullet, Direction, FontSize, Origin, Properties, Resolved};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,6 +134,22 @@ fn non_empty_attribute(tag: &BytesStart<'_>, name: &str) -> Option<String> {
 /// Whether an `ST_OnOff` *element* is on: an absent `w:val` means true.
 fn on_off_element(tag: &BytesStart<'_>) -> bool {
     attribute(tag, "w:val").is_none_or(|v| is_true(&v))
+}
+
+/// The font size an `ST_HpsMeasure` names.
+///
+/// A count of half-points, or — in the Strict form — a number with a unit. Only
+/// points are read of the units, being the one a font size is written in; a
+/// value this does not understand is one nothing is claimed about.
+pub(crate) fn font_size(value: &str) -> Option<FontSize> {
+    let value = value.trim();
+    if let Ok(half_points) = value.parse::<u32>() {
+        return Some(FontSize::from_half_points(half_points));
+    }
+    let points: f64 = value.strip_suffix("pt")?.trim().parse().ok()?;
+    (0.0..=f64::from(u32::MAX) / 100.0)
+        .contains(&points)
+        .then(|| FontSize((points * 100.0).round() as u32))
 }
 
 /// The theme slot an `ST_Theme` value names.
@@ -167,10 +197,6 @@ impl FontRef {
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.theme.is_none() && self.named.is_none()
-    }
-
     /// Fill in whichever half this reference has not been given yet.
     ///
     /// First writer wins per half, matching how [`crate::docx`] reads a
@@ -200,15 +226,68 @@ struct Formatting {
     /// `w:tblPr/w:bidiVisual`: the column order of a table this style lays
     /// out, which is the table's own property and not any paragraph's.
     table_direction: Option<Direction>,
+    /// `w:rPr/w:rtl` and `w:rPr/w:cs`, either of which has a run drawn with its
+    /// complex-script half.
+    right_to_left: Option<bool>,
+    complex_script: Option<bool>,
+    /// That half: `w:rPr/w:szCs`, `w:bCs` and `w:iCs`.
+    complex_size: Option<FontSize>,
+    complex_bold: Option<bool>,
+    complex_italic: Option<bool>,
 }
 
 impl Formatting {
     fn is_empty(&self) -> bool {
-        self.direction.is_none()
-            && self.alignment.is_none()
-            && self.complex_font.is_empty()
-            && self.bullet.is_none()
-            && self.table_direction.is_none()
+        *self == Self::default()
+    }
+}
+
+/// How one run is drawn: whether its complex-script half is the one used, and
+/// what that half comes to.
+///
+/// Filled in from the run's own properties by [`crate::docx`], and from the
+/// styles above it by [`StyleSheet::resolve_run`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunFormat {
+    /// `w:rtl`: the run is marked as right-to-left text.
+    pub right_to_left: Resolved<bool>,
+    /// `w:cs`: the run is marked as complex-script text.
+    pub complex_script: Resolved<bool>,
+    /// `w:szCs`.
+    pub size: Resolved<FontSize>,
+    /// `w:bCs`.
+    pub bold: Resolved<bool>,
+    /// `w:iCs`.
+    pub italic: Resolved<bool>,
+}
+
+impl Default for RunFormat {
+    fn default() -> Self {
+        Self {
+            right_to_left: Resolved::Unset,
+            complex_script: Resolved::Unset,
+            size: Resolved::Unset,
+            bold: Resolved::Unset,
+            italic: Resolved::Unset,
+        }
+    }
+}
+
+impl RunFormat {
+    /// Whether the run is marked as right-to-left text, here or by a style.
+    pub fn is_right_to_left(&self) -> bool {
+        self.right_to_left.effective() == Some(&true)
+    }
+
+    /// Whether the run is drawn with its complex-script half.
+    ///
+    /// Either mark does it, and the letters in the run have no say: Word decides
+    /// this from `w:cs` and `w:rtl` alone ([MS-OI29500], the note on Part 1
+    /// §17.3.2.39).
+    ///
+    /// [MS-OI29500]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/40f37d66-6eb1-4e72-b768-a8bfec1f78df
+    pub fn is_complex(&self) -> bool {
+        self.is_right_to_left() || self.complex_script.effective() == Some(&true)
     }
 }
 
@@ -506,6 +585,26 @@ impl StyleSheet {
                     formatting.complex_font.merge(font);
                 }
             }
+            "w:rtl" | "w:cs" | "w:bCs" | "w:iCs" => {
+                let on = on_off_element(e);
+                if let Some(formatting) = run_source(stack).and_then(|s| self.target(open, s)) {
+                    let slot = match name {
+                        "w:rtl" => &mut formatting.right_to_left,
+                        "w:cs" => &mut formatting.complex_script,
+                        "w:bCs" => &mut formatting.complex_bold,
+                        _ => &mut formatting.complex_italic,
+                    };
+                    slot.get_or_insert(on);
+                }
+            }
+            "w:szCs" => {
+                let size = attribute(e, "w:val").as_deref().and_then(font_size);
+                if let Some(size) = size
+                    && let Some(formatting) = run_source(stack).and_then(|s| self.target(open, s))
+                {
+                    formatting.complex_size.get_or_insert(size);
+                }
+            }
             _ => {}
         }
     }
@@ -613,6 +712,104 @@ impl StyleSheet {
             }
         }
         self.take(props, &self.defaults, None);
+    }
+
+    /// Fill in what one run left unset about how it is drawn.
+    ///
+    /// The arguments are [`resolve`](Self::resolve)'s, with `run_style` the
+    /// `w:rPr/w:rStyle` this run names itself.
+    pub fn resolve_run(
+        &self,
+        style: Option<&str>,
+        run_style: Option<&str>,
+        table: Option<Option<&str>>,
+        run: &mut RunFormat,
+    ) {
+        let character = self.chain(run_style);
+        let paragraph = self.chain(style.or(self.default_paragraph.as_deref()));
+        let table = match table {
+            Some(table) => self.chain(table.or(self.default_table.as_deref())),
+            None => Vec::new(),
+        };
+        let levels = [&character[..], &paragraph[..], &table[..]];
+
+        self.nearest(&levels, &mut run.right_to_left, "rtl", |f| f.right_to_left);
+        self.nearest(&levels, &mut run.complex_script, "cs", |f| f.complex_script);
+        self.nearest(&levels, &mut run.size, "szCs", |f| f.complex_size);
+        self.toggled(&levels, &mut run.bold, "bCs", |f| f.complex_bold);
+        self.toggled(&levels, &mut run.italic, "iCs", |f| f.complex_italic);
+    }
+
+    /// The nearest source that states a run property, unless the run did.
+    fn nearest<T>(
+        &self,
+        levels: &[&[(&str, &Style)]],
+        value: &mut Resolved<T>,
+        property: &str,
+        stated: impl Fn(&Formatting) -> Option<T>,
+    ) {
+        if !value.is_unset() {
+            return;
+        }
+        let in_a_style = levels.iter().copied().flatten().find_map(|(id, style)| {
+            Some((
+                stated(&style.formatting)?,
+                self.run_origin(Some(id), property),
+            ))
+        });
+        let found =
+            in_a_style.or_else(|| Some((stated(&self.defaults)?, self.run_origin(None, property))));
+        if let Some((found, origin)) = found {
+            *value = Resolved::Inherited(found, origin);
+        }
+    }
+
+    /// The same for a toggle property, which the levels of the hierarchy switch
+    /// on and off between them ([ECMA-376] Part 1 §17.7.3).
+    ///
+    /// Each level answers once, from the nearest style of its own chain that
+    /// states the property. The property is on where an odd number of them say
+    /// so, unless `w:docDefaults` turns it on, which nothing but direct
+    /// formatting turns off again.
+    fn toggled(
+        &self,
+        levels: &[&[(&str, &Style)]],
+        value: &mut Resolved<bool>,
+        property: &str,
+        stated: impl Fn(&Formatting) -> Option<bool>,
+    ) {
+        if !value.is_unset() {
+            return;
+        }
+        let defaults = stated(&self.defaults);
+        if defaults != Some(true) {
+            let answers: Vec<(&str, bool)> = levels
+                .iter()
+                .filter_map(|chain| {
+                    chain
+                        .iter()
+                        .find_map(|(id, style)| Some((*id, stated(&style.formatting)?)))
+                })
+                .collect();
+            if let Some((nearest, _)) = answers.first() {
+                let on = answers.iter().filter(|(_, on)| *on).count() % 2 == 1;
+                *value = Resolved::Inherited(on, self.run_origin(Some(nearest), property));
+                return;
+            }
+        }
+        if let Some(on) = defaults {
+            *value = Resolved::Inherited(on, self.run_origin(None, property));
+        }
+    }
+
+    /// Where a run property was stated: the style of that id, or
+    /// `w:docDefaults`.
+    fn run_origin(&self, id: Option<&str>, property: &str) -> Origin {
+        let source = match id {
+            Some(id) => format!("style[{id}]/rPr"),
+            None => "docDefaults/rPrDefault/rPr".to_string(),
+        };
+        Origin::new(&self.part, format!("{source}@{property}"))
     }
 
     /// Fill in a table's own column order from the table style chain, when the

@@ -450,6 +450,88 @@ fn a_cell_paragraph_says_which_cell_it_is_in() {
 }
 
 #[test]
+fn the_cells_of_a_table_are_told_the_edge_its_arabic_stands_at() {
+    let edges = |html: &str| -> Vec<(String, Option<Alignment>)> {
+        scan(html)
+            .into_iter()
+            .filter(|unit| unit.kind == UnitKind::Paragraph)
+            .map(|unit| (unit.text, unit.table_edge))
+            .collect()
+    };
+    let end = Some(Alignment::End);
+
+    // A caption is the table's and in none of its cells. The paragraph after
+    // the table has nothing to do with it either.
+    assert_eq!(
+        edges(
+            r#"<table dir="rtl" style="text-align:end">
+                 <caption>النتائج</caption>
+                 <tr><th>المؤشر</th><td><p>30%</p></td></tr>
+               </table>
+               <p dir="rtl" style="text-align:end">خارج الجدول</p>"#
+        ),
+        [
+            ("النتائج".to_string(), None),
+            ("المؤشر".to_string(), end),
+            ("30%".to_string(), end),
+            ("خارج الجدول".to_string(), None),
+        ]
+    );
+    // A table inside a cell is lined up on its own terms.
+    assert_eq!(
+        edges(
+            r#"<table dir="rtl" style="text-align:end"><tr>
+                 <td>المؤشر
+                   <table style="text-align:start"><tr><td>القيمة</td><td>30%</td></tr></table>
+                 </td>
+                 <td>9</td>
+               </tr></table>"#
+        ),
+        [
+            ("المؤشر".to_string(), end),
+            ("القيمة".to_string(), Some(Alignment::Start)),
+            ("30%".to_string(), Some(Alignment::Start)),
+            ("9".to_string(), end),
+        ]
+    );
+}
+
+#[test]
+fn a_cell_with_no_text_is_a_unit_where_something_aligns_it() {
+    let cells = |html: &str| -> Vec<(String, Option<String>)> {
+        scan(html)
+            .into_iter()
+            .filter(|unit| unit.kind == UnitKind::Paragraph)
+            .map(|unit| (unit.text, unit.location.container))
+            .collect()
+    };
+    let first = (
+        "المؤشر".to_string(),
+        Some("table 1 row 1 cell 1".to_string()),
+    );
+    let second = (String::new(), Some("table 1 row 1 cell 2".to_string()));
+
+    assert_eq!(
+        cells(r#"<table style="text-align:end"><tr><td>المؤشر</td><td> </td></tr></table>"#),
+        [first.clone(), second]
+    );
+    // Nothing aligns it, so there is nothing to say about it.
+    assert_eq!(
+        cells("<table><tr><td>المؤشر</td><td></td></tr></table>"),
+        [first]
+    );
+    // A cell whose text is in a block inside it is not an empty cell, and
+    // neither is one whose text is in a table.
+    for inside in ["<p>30%</p>", "<table><tr><td>30%</td></tr></table>"] {
+        let found = cells(&format!(
+            r#"<table style="text-align:end"><tr><td>{inside}</td></tr></table>"#
+        ));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].0, "30%");
+    }
+}
+
+#[test]
 fn a_paragraph_outside_a_table_is_located_by_its_element() {
     let units = scan(r#"<div id="lead"><p class="intro">text</p></div>"#);
     assert_eq!(

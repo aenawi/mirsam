@@ -248,7 +248,7 @@ fn rules_json_lists_every_rule_with_an_id() {
     assert_eq!(out.code, exit::OK);
     let value: serde_json::Value = serde_json::from_str(&out.stdout).expect("valid JSON");
     let rules = value.as_array().expect("an array of rules");
-    assert_eq!(rules.len(), 18, "expected the eighteen documented rules");
+    assert_eq!(rules.len(), 20, "expected the twenty documented rules");
     for rule in rules {
         assert!(rule.get("id").is_some(), "a rule with no id: {rule}");
     }
@@ -918,6 +918,49 @@ fn correcting_a_word_paragraphs_direction_keeps_its_text_on_the_same_edge() {
     assert!(
         document.contains(r#"<w:bidi w:val="1"/><w:jc w:val="start"/>"#),
         "{document}"
+    );
+}
+
+#[test]
+fn what_a_run_states_itself_is_repaired_unasked_and_a_table_cell_waits_for_align() {
+    // The document says what size it wants and which words are English, so
+    // writing that where it takes effect is no decision of the caller's. Which
+    // side of the page a number stands on is, and it moves with the Arabic it
+    // is lined up with or not at all.
+    let scratch = Scratch::new("docx-runs");
+    let repair = |name: &str, options: &[&str]| {
+        let input = fixture("quarterly-review.docx");
+        let output = scratch.path(name);
+        let mut args = vec!["repair", &input, &output, "--format", "json"];
+        args.extend(options);
+        parse_json(&run(&args))
+    };
+    let number = |report: &serde_json::Value| {
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["evidence"]["logical"] == "30%")
+            .count()
+    };
+
+    let plain = repair("plain.docx", &[]);
+    let (before, after) = (
+        rule_ids(&plain["before"]["diagnostics"]),
+        rule_ids(&plain["after"]["diagnostics"]),
+    );
+    for rule in ["complex-format-missing", "run-direction"] {
+        assert!(before.iter().any(|found| found == rule), "{before:?}");
+        assert!(!after.iter().any(|found| found == rule), "{after:?}");
+    }
+    assert_eq!((number(&plain["before"]), number(&plain["after"])), (1, 1));
+
+    let aligned = repair("aligned.docx", &["--align"]);
+    assert_eq!(number(&aligned["after"]), 0);
+    assert!(
+        !rule_ids(&aligned["after"]["diagnostics"]).contains(&"alignment-end".to_string()),
+        "{:#?}",
+        aligned["after"]
     );
 }
 

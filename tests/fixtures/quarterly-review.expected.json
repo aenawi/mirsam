@@ -114,6 +114,101 @@
       {
         "evidence": {
           "inherited_from": null,
+          "logical": "المؤشر",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": "table 2 row 1 cell 1",
+          "paragraph": 21,
+          "part": "word/document.xml"
+        },
+        "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p21"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
+          "logical": "النسبة",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": "table 2 row 1 cell 2",
+          "paragraph": 22,
+          "part": "word/document.xml"
+        },
+        "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p22"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
+          "logical": "هامش الربح",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": "table 2 row 2 cell 1",
+          "paragraph": 23,
+          "part": "word/document.xml"
+        },
+        "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p23"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
+          "logical": "30%",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": "table 2 row 2 cell 2",
+          "paragraph": 24,
+          "part": "word/document.xml"
+        },
+        "message": "a cell with no Arabic in it is aligned to its end edge, as all the Arabic in its table is; that is the left one, and the cell belongs on the side the Arabic starts from",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p24"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
+          "logical": "ملاحظات",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": "table 2 row 3 cell 1",
+          "paragraph": 25,
+          "part": "word/document.xml"
+        },
+        "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+        "rule": "alignment-end",
+        "severity": "warning",
+        "unit": "word/document.xml#p25"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
           "logical": null,
           "offenders": [],
           "visual_declared": null,
@@ -129,6 +224,28 @@
         "rule": "complex-font-missing",
         "severity": "warning",
         "unit": "word/document.xml#p5"
+      },
+      {
+        "evidence": {
+          "inherited_from": "word/styles.xml docDefaults/rPrDefault/rPr@szCs",
+          "logical": "المؤشرات الرئيسية للأداء",
+          "offenders": [
+            "16 pt drawn at 11 pt @0..46",
+            "bold drawn regular @0..46"
+          ],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": null,
+          "paragraph": 19,
+          "part": "word/document.xml"
+        },
+        "message": "this text is drawn with its complex-script formatting and states its size and bold for Latin text only, so what it states has no effect",
+        "rule": "complex-format-missing",
+        "severity": "warning",
+        "unit": "word/document.xml#p19"
       },
       {
         "evidence": {
@@ -228,6 +345,46 @@
       {
         "evidence": {
           "inherited_from": null,
+          "logical": "توفر منصة Cloud Portal إدارة موحدة للفروع.",
+          "offenders": [
+            "\"Cloud Portal\" @18"
+          ],
+          "visual_declared": ".عورفلل ةدحوم ةرادإ Portal Cloud ةصنم رفوت",
+          "visual_expected": ".عورفلل ةدحوم ةرادإ Cloud Portal ةصنم رفوت"
+        },
+        "fixable": true,
+        "location": {
+          "container": null,
+          "paragraph": 20,
+          "part": "word/document.xml"
+        },
+        "message": "left-to-right words are marked as right-to-left text; the mark turns round the spaces and punctuation between them, and an application that applies it shows the words in the wrong order",
+        "rule": "run-direction",
+        "severity": "warning",
+        "unit": "word/document.xml#p20"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
+          "logical": null,
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": true,
+        "location": {
+          "container": "table 2 row 3 cell 2",
+          "paragraph": 26,
+          "part": "word/document.xml"
+        },
+        "message": "a cell with no text in it is aligned to its end edge, as all the Arabic in its table is; that is the left one, and it is where anything put in the cell will start",
+        "rule": "alignment-end",
+        "severity": "note",
+        "unit": "word/document.xml#p26"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
           "logical": "التقرير الفصلي للربع الرابع",
           "offenders": [],
           "visual_declared": null,
@@ -312,12 +469,12 @@
     },
     "strict": false,
     "summary": {
-      "arabic_units": 16,
+      "arabic_units": 23,
       "errors": 3,
-      "mixed_units": 3,
-      "notes": 4,
-      "units_scanned": 20,
-      "warnings": 8
+      "mixed_units": 5,
+      "notes": 5,
+      "units_scanned": 29,
+      "warnings": 15
     }
   },
   "changed_parts": {
@@ -353,6 +510,42 @@
       "-<w:jc w:val=\"right\"/>",
       "+<w:bidi w:val=\"1\"/>",
       "+<w:jc w:val=\"start\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "+<w:bCs/>",
+      "+<w:szCs w:val=\"32\"/>",
+      "+<w:bCs w:val=\"1\"/>",
+      "+<w:szCs w:val=\"32\"/>",
+      "-<w:t xml:space=\"preserve\">توفر منصة Cloud Portal إدارة موحدة للفروع.",
+      "+<w:t xml:space=\"preserve\">توفر منصة ",
+      "+<w:r>",
+      "+<w:rPr>",
+      "+<w:rFonts w:cs=\"Dubai\"/>",
+      "+<w:rtl w:val=\"0\"/>",
+      "+<w:lang w:bidi=\"ar-SA\"/>",
+      "+</w:rPr>",
+      "+<w:t xml:space=\"preserve\">Cloud Portal",
+      "+</w:t>",
+      "+</w:r>",
+      "+<w:r>",
+      "+<w:rPr>",
+      "+<w:rFonts w:cs=\"Dubai\"/>",
+      "+<w:rtl w:val=\"1\"/>",
+      "+<w:lang w:bidi=\"ar-SA\"/>",
+      "+</w:rPr>",
+      "+<w:t xml:space=\"preserve\"> إدارة موحدة للفروع.",
+      "+</w:t>",
+      "+</w:r>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:jc w:val=\"right\"/>",
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:jc w:val=\"right\"/>",
       "+<w:jc w:val=\"start\"/>"
     ]
   },
@@ -367,11 +560,11 @@
     "after": {
       "diagnostics": [],
       "summary": {
-        "arabic_units": 17,
+        "arabic_units": 24,
         "errors": 0,
-        "mixed_units": 3,
+        "mixed_units": 5,
         "notes": 0,
-        "units_scanned": 20,
+        "units_scanned": 29,
         "warnings": 0
       }
     },
@@ -489,6 +682,101 @@
         {
           "evidence": {
             "inherited_from": null,
+            "logical": "المؤشر",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": "table 2 row 1 cell 1",
+            "paragraph": 21,
+            "part": "word/document.xml"
+          },
+          "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p21"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": "النسبة",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": "table 2 row 1 cell 2",
+            "paragraph": 22,
+            "part": "word/document.xml"
+          },
+          "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p22"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": "هامش الربح",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": "table 2 row 2 cell 1",
+            "paragraph": 23,
+            "part": "word/document.xml"
+          },
+          "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p23"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": "30%",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": "table 2 row 2 cell 2",
+            "paragraph": 24,
+            "part": "word/document.xml"
+          },
+          "message": "a cell with no Arabic in it is aligned to its end edge, as all the Arabic in its table is; that is the left one, and the cell belongs on the side the Arabic starts from",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p24"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": "ملاحظات",
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": "table 2 row 3 cell 1",
+            "paragraph": 25,
+            "part": "word/document.xml"
+          },
+          "message": "right-to-left text is aligned to its end edge, which is the left one; a right-to-left reader starts from the other",
+          "rule": "alignment-end",
+          "severity": "warning",
+          "unit": "word/document.xml#p25"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
             "logical": null,
             "offenders": [],
             "visual_declared": null,
@@ -504,6 +792,28 @@
           "rule": "complex-font-missing",
           "severity": "warning",
           "unit": "word/document.xml#p5"
+        },
+        {
+          "evidence": {
+            "inherited_from": "word/styles.xml docDefaults/rPrDefault/rPr@szCs",
+            "logical": "المؤشرات الرئيسية للأداء",
+            "offenders": [
+              "16 pt drawn at 11 pt @0..46",
+              "bold drawn regular @0..46"
+            ],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 19,
+            "part": "word/document.xml"
+          },
+          "message": "this text is drawn with its complex-script formatting and states its size and bold for Latin text only, so what it states has no effect",
+          "rule": "complex-format-missing",
+          "severity": "warning",
+          "unit": "word/document.xml#p19"
         },
         {
           "evidence": {
@@ -603,6 +913,46 @@
         {
           "evidence": {
             "inherited_from": null,
+            "logical": "توفر منصة Cloud Portal إدارة موحدة للفروع.",
+            "offenders": [
+              "\"Cloud Portal\" @18"
+            ],
+            "visual_declared": ".عورفلل ةدحوم ةرادإ Portal Cloud ةصنم رفوت",
+            "visual_expected": ".عورفلل ةدحوم ةرادإ Cloud Portal ةصنم رفوت"
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 20,
+            "part": "word/document.xml"
+          },
+          "message": "left-to-right words are marked as right-to-left text; the mark turns round the spaces and punctuation between them, and an application that applies it shows the words in the wrong order",
+          "rule": "run-direction",
+          "severity": "warning",
+          "unit": "word/document.xml#p20"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": null,
+            "offenders": [],
+            "visual_declared": null,
+            "visual_expected": null
+          },
+          "fixable": true,
+          "location": {
+            "container": "table 2 row 3 cell 2",
+            "paragraph": 26,
+            "part": "word/document.xml"
+          },
+          "message": "a cell with no text in it is aligned to its end edge, as all the Arabic in its table is; that is the left one, and it is where anything put in the cell will start",
+          "rule": "alignment-end",
+          "severity": "note",
+          "unit": "word/document.xml#p26"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
             "logical": "التقرير الفصلي للربع الرابع",
             "offenders": [],
             "visual_declared": null,
@@ -678,12 +1028,12 @@
         }
       ],
       "summary": {
-        "arabic_units": 16,
+        "arabic_units": 23,
         "errors": 3,
-        "mixed_units": 3,
-        "notes": 4,
-        "units_scanned": 20,
-        "warnings": 8
+        "mixed_units": 5,
+        "notes": 5,
+        "units_scanned": 29,
+        "warnings": 15
       }
     },
     "blocking": false,
@@ -810,6 +1160,75 @@
             "value": "start"
           },
           "unit": "word/document.xml#p18"
+        },
+        {
+          "fix": {
+            "kind": "set_complex_format",
+            "value": [
+              {
+                "bold": true,
+                "italic": null,
+                "len": 46,
+                "offset": 0,
+                "size": 1600
+              }
+            ]
+          },
+          "unit": "word/document.xml#p19"
+        },
+        {
+          "fix": {
+            "kind": "separate_left_to_right",
+            "value": [
+              {
+                "len": 12,
+                "offset": 18
+              }
+            ]
+          },
+          "unit": "word/document.xml#p20"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p21"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p22"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p23"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p24"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p25"
+        },
+        {
+          "fix": {
+            "kind": "set_alignment",
+            "value": "start"
+          },
+          "unit": "word/document.xml#p26"
         }
       ],
       "skipped": []

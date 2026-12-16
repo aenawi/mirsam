@@ -533,14 +533,20 @@ impl DocumentReader for XlsxDocument {
 impl DocumentWriter for XlsxDocument {
     /// Whether SpreadsheetML can express `fix`.
     ///
-    /// The three refusals are the format's rather than this adapter's, and
-    /// each is argued in the module documentation: a language tag is the
+    /// The first three refusals are the format's rather than this adapter's,
+    /// and each is argued in the module documentation: a language tag is the
     /// workbook's and not the cell's, a typeface is one slot and not two, and
-    /// there is no list to convert a typed bullet into.
+    /// there is no list to convert a typed bullet into. The last two are the
+    /// second one again: a font record has one size, one weight and nothing
+    /// about direction, so neither repair has anywhere to land.
     fn supports(&self, fix: &Fix) -> bool {
         !matches!(
             fix,
-            Fix::SetLanguage(_) | Fix::SetComplexFont(_) | Fix::ConvertLiteralBullet { .. }
+            Fix::SetLanguage(_)
+                | Fix::SetComplexFont(_)
+                | Fix::ConvertLiteralBullet { .. }
+                | Fix::SetComplexFormat(_)
+                | Fix::SeparateLeftToRight(_)
         )
     }
 

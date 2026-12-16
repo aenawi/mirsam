@@ -66,6 +66,22 @@
 //! is the rule that reports it — or `alignment-unset`, where a style above the
 //! paragraph is what said so.
 //!
+//! ## A run has two sets of formatting, and its mark picks one
+//!
+//! `w:sz`, `w:b` and `w:i` format Latin text and `w:szCs`, `w:bCs` and `w:iCs`
+//! complex-script text. Which set a run is drawn with is decided by `w:rtl` or
+//! `w:cs` on the run and not by the letters in it, so on a run marked `w:rtl`
+//! the first set does nothing. Every such run is recorded with what it states in
+//! the first and what it gets in the second, for `complex-format-missing` to
+//! compare.
+//!
+//! `w:rtl` has a second effect, which is on order: the spaces and punctuation in
+//! the run are laid out right to left whatever is on either side. That is
+//! [`SpanBidi::RightToLeft`], one span for each run that carries it, and
+//! `run-direction` is the rule that asks whether the run holds a phrase the mark
+//! breaks up. A run with no mark states nothing about its order, and gets no
+//! span.
+//!
 //! ## What the paragraph does not state
 //!
 //! `w:docDefaults`, the named styles above it and the theme its `@w:cstheme`
@@ -96,13 +112,15 @@
 use crate::inherit::{ThemeFont, ThemeScript};
 use crate::package::{Edits, Package};
 use crate::rels::RelationshipGraph;
-use crate::style::{StyleSheet, theme_reference};
+use crate::style::{RunFormat, StyleSheet, font_size, theme_reference};
 use crate::token::is_true;
 use crate::word;
 use mirsam_core::error::{Error, Result};
 use mirsam_core::ports::{DocumentReader, DocumentWriter};
+use mirsam_core::table::shared_edge;
 use mirsam_core::text::{
-    Alignment, Bullet, Direction, Location, Properties, Resolved, TextUnit, UnitKind,
+    Alignment, Bullet, ComplexRun, Direction, FontSize, Location, Origin, Paired, Properties,
+    Resolved, Span, SpanBidi, TextUnit, UnitKind,
 };
 use mirsam_core::{Fix, Repair, UnitId};
 use quick_xml::events::{BytesStart, Event};
@@ -223,6 +241,14 @@ struct TableBuilder {
     /// cell carries.
     row: usize,
     cell: usize,
+    /// Where the paragraphs in this table's own cells are among the part's
+    /// units, so they can be told what they have in common once it closes.
+    cells: Vec<usize>,
+    /// Whether the cell being read has held any text yet.
+    cell_has_text: bool,
+    /// The empty paragraphs of the cell being read, kept until it closes: they
+    /// are units only where the cell turns out to hold nothing else.
+    empty: Vec<TextUnit>,
 }
 
 impl TableBuilder {
@@ -234,6 +260,9 @@ impl TableBuilder {
             style: None,
             row: 0,
             cell: 0,
+            cells: Vec::new(),
+            cell_has_text: false,
+            empty: Vec::new(),
         }
     }
 
@@ -242,6 +271,7 @@ impl TableBuilder {
             self.text.push('\n');
         }
         self.text.push_str(paragraph);
+        self.cell_has_text |= !paragraph.trim().is_empty();
     }
 
     /// Where in this table a paragraph opening now sits, for the location the
@@ -285,6 +315,28 @@ impl TableBuilder {
     }
 }
 
+/// One `w:r`: the part of the paragraph's text it holds, and what it states
+/// about how that text is drawn.
+#[derive(Default)]
+struct Run {
+    /// Byte offset in the paragraph's text of the run's first character.
+    offset: usize,
+    /// Length of the run in bytes, known once it closes.
+    len: usize,
+    /// `w:rPr/w:rStyle/@w:val`, the character style this run resolves against.
+    style: Option<String>,
+    /// `w:rtl`, `w:cs` and the complex-script half of the formatting.
+    format: RunFormat,
+    /// The Latin half: `w:sz`, `w:b` and `w:i`. Only what the run itself states.
+    size: Option<FontSize>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    /// Whether another run opened inside this one, as a ruby annotation's does.
+    /// The text between the two ends is then not this run's alone, and nothing
+    /// is claimed about it.
+    nested: bool,
+}
+
 /// Accumulates the properties of the paragraph currently being parsed.
 ///
 /// Held on a stack rather than in a single slot, because WordprocessingML
@@ -316,6 +368,11 @@ struct ParagraphBuilder {
     /// The table cell this paragraph sits in — `table 1 row 2 cell 3` — fixed
     /// when the paragraph opens, so a nested table cannot rewrite it.
     cell: Option<String>,
+    /// The runs that held text, in document order.
+    runs: Vec<Run>,
+    /// Open `w:r` elements. Empty while a `w:pPr` is being read, which is what
+    /// keeps the paragraph mark's own `w:rPr` from being taken for a run's.
+    open_runs: Vec<Run>,
 }
 
 impl ParagraphBuilder {
@@ -352,10 +409,97 @@ impl ParagraphBuilder {
         }
     }
 
-    fn finish(self, part: &str) -> TextUnit {
+    fn open_run(&mut self) {
+        if let Some(outer) = self.open_runs.last_mut() {
+            outer.nested = true;
+        }
+        self.open_runs.push(Run {
+            offset: self.text.len(),
+            ..Default::default()
+        });
+    }
+
+    fn close_run(&mut self) {
+        let Some(mut run) = self.open_runs.pop() else {
+            return;
+        };
+        run.len = self.text.len() - run.offset;
+        // A run that laid out no characters is drawn with neither half.
+        if run.len > 0 && !run.nested {
+            self.runs.push(run);
+        }
+    }
+
+    /// What each run says about its own order and formatting, with what it
+    /// leaves unsaid answered by the styles above it.
+    fn describe_runs(
+        &mut self,
+        part: &str,
+        styles: Option<&StyleSheet>,
+        table: Option<Option<&str>>,
+    ) -> (Vec<Span>, Vec<ComplexRun>) {
+        let mut spans = Vec::new();
+        let mut complex = Vec::new();
+        for run in std::mem::take(&mut self.runs) {
+            let mut format = run.format;
+            if let Some(styles) = styles {
+                styles.resolve_run(
+                    self.style.as_deref(),
+                    run.style.as_deref(),
+                    table,
+                    &mut format,
+                );
+            }
+            if format.is_right_to_left() {
+                let origin = format
+                    .right_to_left
+                    .origin()
+                    .cloned()
+                    .unwrap_or_else(|| Origin::new(part, "r/rPr@rtl"));
+                spans.push(Span::new(
+                    run.offset,
+                    run.len,
+                    SpanBidi::RightToLeft,
+                    origin,
+                ));
+            }
+            if format.is_complex() {
+                complex.push(ComplexRun {
+                    offset: run.offset,
+                    len: run.len,
+                    size: Paired {
+                        latin: run.size,
+                        complex: format.size,
+                    },
+                    bold: Paired {
+                        latin: run.bold,
+                        complex: format.bold,
+                    },
+                    italic: Paired {
+                        latin: run.italic,
+                        complex: format.italic,
+                    },
+                });
+            }
+        }
+        (spans, complex)
+    }
+
+    /// The finished unit, resolved against `styles`; `table` is
+    /// [`settle`](Self::settle)'s.
+    fn finish(
+        mut self,
+        part: &str,
+        styles: Option<&StyleSheet>,
+        table: Option<Option<&str>>,
+    ) -> TextUnit {
+        self.settle(styles, table);
+        let (spans, complex_runs) = self.describe_runs(part, styles, table);
         let index = self.index;
         TextUnit::new(unit_id(part, index), self.text)
             .with_props(self.props)
+            .with_spans(spans)
+            .with_complex_runs(complex_runs)
             .with_location(Location {
                 part: part.to_string(),
                 paragraph: Some(index),
@@ -435,24 +579,65 @@ impl PartScan {
     }
 
     fn close_paragraph(&mut self, part: &str, styles: Option<&StyleSheet>) {
-        let Some(mut b) = self.open.pop() else { return };
+        let Some(b) = self.open.pop() else { return };
         // Every open table lays this text out, the outer ones included: a
         // table nested in a cell puts its text on both.
         for table in &mut self.tables {
             table.push(&b.text);
         }
-        if b.text.trim().is_empty() {
+        let empty = b.text.trim().is_empty();
+        let in_a_cell = b.cell.is_some();
+        if empty && !in_a_cell {
             return;
         }
         let table = self.tables.last().map(|t| t.style.clone());
-        b.settle(styles, table.as_ref().map(Option::as_deref));
-        self.units.push(b.finish(part));
+        let unit = b.finish(part, styles, table.as_ref().map(Option::as_deref));
+        match self.tables.last_mut() {
+            // Held back until the cell closes. An empty paragraph after a line
+            // of text is spacing; a cell with nothing in it at all is a place
+            // for somebody to type, and the one thing it says is where that
+            // will go.
+            Some(table) if empty => {
+                if !unit.props.alignment.is_unset() {
+                    table.empty.push(unit);
+                }
+            }
+            Some(table) => {
+                table.cells.push(self.units.len());
+                self.units.push(unit);
+            }
+            None => self.units.push(unit),
+        }
+    }
+
+    fn close_cell(&mut self) {
+        let Some(table) = self.tables.last_mut() else {
+            return;
+        };
+        let empty = std::mem::take(&mut table.empty);
+        if table.cell_has_text {
+            return;
+        }
+        for unit in empty {
+            table.cells.push(self.units.len());
+            self.units.push(unit);
+        }
     }
 
     fn close_table(&mut self, part: &str, styles: Option<&StyleSheet>) {
-        if let Some(table) = self.tables.pop() {
-            self.units.extend(table.finish(part, styles));
+        let Some(table) = self.tables.pop() else {
+            return;
+        };
+        let edge = shared_edge(table.cells.iter().map(|&at| &self.units[at]));
+        for &at in &table.cells {
+            self.units[at].table_edge = edge;
         }
+        self.units.extend(table.finish(part, styles));
+    }
+
+    /// The innermost open run of the innermost open paragraph.
+    fn run(&mut self) -> Option<&mut Run> {
+        self.current()?.open_runs.last_mut()
     }
 
     /// Read one start-ish tag.
@@ -497,6 +682,8 @@ impl PartScan {
             "w:tc" => {
                 if let Some(t) = self.tables.last_mut() {
                     t.cell += 1;
+                    t.cell_has_text = false;
+                    t.empty.clear();
                 }
             }
             // `w:tblPr/w:bidiVisual` reverses the columns: the first cell in
@@ -579,10 +766,47 @@ impl PartScan {
             }
             "w:rStyle" if !in_section => {
                 let id = non_empty_attribute(e, "w:val");
+                if let Some(run) = self.run() {
+                    run.style.clone_from(&id);
+                }
                 if let Some(b) = self.current()
                     && b.run_style.is_none()
                 {
                     b.run_style = id;
+                }
+            }
+            "w:r" if has_content => {
+                if let Some(b) = self.current() {
+                    b.open_run();
+                }
+            }
+            // How the run is drawn. Only inside a `w:r`: the same elements in
+            // `w:pPr/w:rPr` format the paragraph mark, and no text.
+            "w:rtl" | "w:cs" | "w:b" | "w:bCs" | "w:i" | "w:iCs" => {
+                let on = on_off_element(e);
+                let name = e.name();
+                if let Some(run) = self.run() {
+                    match name.as_ref() {
+                        "w:rtl" => run.format.right_to_left = Resolved::Explicit(on),
+                        "w:cs" => run.format.complex_script = Resolved::Explicit(on),
+                        "w:b" => run.bold = Some(on),
+                        "w:bCs" => run.format.bold = Resolved::Explicit(on),
+                        "w:i" => run.italic = Some(on),
+                        _ => run.format.italic = Resolved::Explicit(on),
+                    }
+                }
+            }
+            "w:sz" | "w:szCs" => {
+                let size = attribute(e, "w:val").as_deref().and_then(font_size);
+                let complex = e.name().as_ref() == "w:szCs";
+                if let Some(size) = size
+                    && let Some(run) = self.run()
+                {
+                    if complex {
+                        run.format.size = Resolved::Explicit(size);
+                    } else {
+                        run.size = Some(size);
+                    }
                 }
             }
             // The complex-script language, not `@w:val`, which is the Latin
@@ -805,6 +1029,12 @@ impl DocxDocument {
                     // Guarded, because a `w:p` inside a fallback would
                     // otherwise close the paragraph that encloses it.
                     "w:p" if state.reading() => state.close_paragraph(part, styles),
+                    "w:r" if state.reading() => {
+                        if let Some(b) = state.current() {
+                            b.close_run();
+                        }
+                    }
+                    "w:tc" if state.reading() => state.close_cell(),
                     "w:tbl" if state.reading() => state.close_table(part, styles),
                     _ => {}
                 },

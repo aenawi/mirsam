@@ -11,8 +11,10 @@
 //! the package moves.
 
 use mirsam_core::error::Error;
-use mirsam_core::text::{Alignment, Direction};
-use mirsam_core::{DocumentReader, DocumentWriter, Fix, Repair, UnitId};
+use mirsam_core::text::{Alignment, Direction, FontSize, TextRange};
+use mirsam_core::{
+    ComplexFormat, DocumentReader, DocumentWriter, Engine, Fix, Repair, RepairOptions, UnitId,
+};
 use mirsam_ooxml::DocxDocument;
 use mirsam_ooxml::word::{Bullets, PartFixes, PartPlan, apply, apply_plan, bullet_list};
 use std::io::{Read, Write};
@@ -264,6 +266,292 @@ fn set_complex_font_creates_the_run_properties_in_schema_position() {
         vec![Fix::SetComplexFont("Dubai".into())],
         r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Dubai"/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>"#,
     );
+}
+
+// ------------------------------------------------------- the runs' formatting
+
+/// Size and bold for the run that holds `len` bytes of text from `offset`.
+fn format_of(offset: usize, len: usize, points: u32, bold: Option<bool>) -> ComplexFormat {
+    ComplexFormat {
+        offset,
+        len,
+        size: Some(FontSize::from_half_points(points * 2)),
+        bold,
+        italic: None,
+    }
+}
+
+#[test]
+fn set_complex_format_writes_the_half_the_run_left_out_in_schema_position() {
+    // `w:bCs` comes straight after `w:b` and `w:szCs` after `w:sz`, with the
+    // colour between them.
+    assert_rewrite(
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Dubai"/><w:b/><w:color w:val="1F3864"/>"#,
+            r#"<w:sz w:val="32"/><w:rtl/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>"#,
+        ),
+        vec![Fix::SetComplexFormat(vec![format_of(
+            0,
+            "مرحبا".len(),
+            16,
+            Some(true),
+        )])],
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Dubai"/><w:b/><w:bCs w:val="1"/>"#,
+            r#"<w:color w:val="1F3864"/><w:sz w:val="32"/><w:szCs w:val="32"/><w:rtl/></w:rPr>"#,
+            r#"<w:t>مرحبا</w:t></w:r></w:p>"#,
+        ),
+    );
+}
+
+#[test]
+fn only_the_run_that_was_named_is_formatted() {
+    // Same text in both. What tells them apart is where they are.
+    let run = r#"<w:r><w:rPr><w:rtl/></w:rPr><w:t>ألف</w:t></w:r>"#;
+    let len = "ألف".len();
+    assert_rewrite(
+        &format!("<w:p>{run}{run}</w:p>"),
+        vec![Fix::SetComplexFormat(vec![format_of(
+            len,
+            len,
+            9,
+            Some(false),
+        )])],
+        &format!(
+            "<w:p>{run}{}</w:p>",
+            concat!(
+                r#"<w:r><w:rPr><w:bCs w:val="0"/><w:szCs w:val="18"/><w:rtl/></w:rPr>"#,
+                r#"<w:t>ألف</w:t></w:r>"#,
+            )
+        ),
+    );
+}
+
+#[test]
+fn the_paragraph_mark_is_completed_from_what_it_states_itself() {
+    // Word draws a list's number with the mark's formatting. Its 14 points are
+    // kept as 14 though the text is 16, and its bold is left as it was, because
+    // nothing here was repairing a bold.
+    let paragraph = |mark: &str, run: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:rPr>{}<w:rtl/></w:rPr></w:pPr>"#,
+                r#"<w:r><w:rPr>{}<w:rtl/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>"#,
+            ),
+            mark, run
+        )
+    };
+    let size = vec![Fix::SetComplexFormat(vec![format_of(
+        0,
+        "مرحبا".len(),
+        16,
+        None,
+    )])];
+    let (stated, repaired) = (
+        r#"<w:sz w:val="32"/>"#,
+        r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#,
+    );
+    for (before, after) in [
+        (
+            r#"<w:b/><w:sz w:val="28"/>"#,
+            r#"<w:b/><w:sz w:val="28"/><w:szCs w:val="28"/>"#,
+        ),
+        // A mark that says what it wants for complex scripts keeps it, and one
+        // that says nothing about size is not given one.
+        (
+            r#"<w:sz w:val="28"/><w:szCs w:val="20"/>"#,
+            r#"<w:sz w:val="28"/><w:szCs w:val="20"/>"#,
+        ),
+        ("<w:b/>", "<w:b/>"),
+    ] {
+        assert_rewrite(
+            &paragraph(before, stated),
+            size.clone(),
+            &paragraph(after, repaired),
+        );
+    }
+}
+
+#[test]
+fn a_run_or_a_phrase_the_paragraph_does_not_have_is_refused() {
+    // The offsets came from a scan of some document. Writing to the nearest run
+    // instead would format text nobody reported.
+    let paragraph = r#"<w:p><w:r><w:t>مرحبا</w:t></w:r></w:p>"#;
+    for fix in [
+        Fix::SetComplexFormat(vec![format_of(0, 4, 16, None)]),
+        Fix::SeparateLeftToRight(vec![TextRange::new(40, 5)]),
+    ] {
+        let message = refusal(paragraph, vec![fix]);
+        assert!(message.contains("no run at bytes"), "{message}");
+    }
+}
+
+// ------------------------------------------------ a phrase in an Arabic run
+
+const PHRASE: &str = "Cloud Portal";
+
+/// The repair that takes every `Cloud Portal` in `text` out of its run's mark.
+fn separate(text: &str) -> Fix {
+    Fix::SeparateLeftToRight(
+        text.match_indices(PHRASE)
+            .map(|(at, _)| TextRange::new(at, PHRASE.len()))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_phrase_is_given_a_run_of_its_own_with_the_mark_off() {
+    // Every piece is a copy of the run, and a piece with a space at its edge
+    // has to say the space matters or Word drops it.
+    assert_rewrite(
+        concat!(
+            r#"<w:p><w:r w:rsidR="00A1"><w:rPr><w:b/><w:rtl/><w:lang w:bidi="ar-AE"/></w:rPr>"#,
+            r#"<w:t>منصة Cloud Portal للإدارة</w:t></w:r></w:p>"#,
+        ),
+        vec![separate("منصة Cloud Portal للإدارة")],
+        concat!(
+            r#"<w:p><w:r w:rsidR="00A1"><w:rPr><w:b/><w:rtl/><w:lang w:bidi="ar-AE"/></w:rPr>"#,
+            r#"<w:t xml:space="preserve">منصة </w:t></w:r>"#,
+            r#"<w:r w:rsidR="00A1"><w:rPr><w:b/><w:rtl w:val="0"/><w:lang w:bidi="ar-AE"/></w:rPr>"#,
+            r#"<w:t>Cloud Portal</w:t></w:r>"#,
+            r#"<w:r w:rsidR="00A1"><w:rPr><w:b/><w:rtl/><w:lang w:bidi="ar-AE"/></w:rPr>"#,
+            r#"<w:t xml:space="preserve"> للإدارة</w:t></w:r></w:p>"#,
+        ),
+    );
+}
+
+#[test]
+fn a_run_that_is_all_phrase_is_marked_and_not_split() {
+    for (before, after) in [
+        (
+            "<w:rPr><w:rtl/></w:rPr>",
+            r#"<w:rPr><w:rtl w:val="0"/></w:rPr>"#,
+        ),
+        // The mark came from a style here, and leaving this run saying nothing
+        // would leave it marked.
+        (
+            r#"<w:rPr><w:rStyle w:val="Arabic"/></w:rPr>"#,
+            r#"<w:rPr><w:rStyle w:val="Arabic"/><w:rtl w:val="0"/></w:rPr>"#,
+        ),
+        ("", r#"<w:rPr><w:rtl w:val="0"/></w:rPr>"#),
+    ] {
+        assert_rewrite(
+            &format!("<w:p><w:r>{before}<w:t>{PHRASE}</w:t></w:r></w:p>"),
+            vec![separate(PHRASE)],
+            &format!("<w:p><w:r>{after}<w:t>{PHRASE}</w:t></w:r></w:p>"),
+        );
+    }
+}
+
+#[test]
+fn a_phrase_keeps_the_size_and_weight_it_was_drawn_with() {
+    // Formatted for complex scripts only, which is what the mark had the phrase
+    // drawn with. Where the run says something about Latin text as well, that is
+    // what its author wants English to look like.
+    assert_rewrite(
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:bCs/><w:iCs/><w:i w:val="0"/><w:szCs w:val="32"/><w:rtl/></w:rPr>"#,
+            r#"<w:t>Cloud Portal</w:t></w:r></w:p>"#,
+        ),
+        vec![separate(PHRASE)],
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:b/><w:bCs/><w:iCs/><w:i w:val="0"/><w:sz w:val="32"/>"#,
+            r#"<w:szCs w:val="32"/><w:rtl w:val="0"/></w:rPr>"#,
+            r#"<w:t>Cloud Portal</w:t></w:r></w:p>"#,
+        ),
+    );
+}
+
+#[test]
+fn a_phrase_over_two_runs_is_taken_out_of_both() {
+    assert_rewrite(
+        concat!(
+            r#"<w:p><w:hyperlink><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">منصة Cloud </w:t></w:r></w:hyperlink>"#,
+            r#"<w:r><w:rPr><w:i/><w:rtl/></w:rPr><w:t>Portal</w:t></w:r></w:p>"#,
+        ),
+        vec![separate("منصة Cloud Portal")],
+        // The pieces of the first stay in the link it was in.
+        concat!(
+            r#"<w:p><w:hyperlink><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">منصة </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rtl w:val="0"/></w:rPr><w:t xml:space="preserve">Cloud </w:t></w:r></w:hyperlink>"#,
+            r#"<w:r><w:rPr><w:i/><w:rtl w:val="0"/></w:rPr><w:t>Portal</w:t></w:r></w:p>"#,
+        ),
+    );
+}
+
+#[test]
+fn everything_else_in_a_run_stays_between_the_characters_it_was_between() {
+    // A tab before the phrase, a line break after it, and letters stored as
+    // character references, which come out as they went in.
+    assert_rewrite(
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:rtl/></w:rPr><w:lastRenderedPageBreak/>"#,
+            r#"<w:t>&#1605;&#1606;</w:t><w:tab/><w:t>Cloud Portal</w:t><w:br/>"#,
+            r#"<w:t>&#1573;&#1604;&#1609; Cloud Portal</w:t></w:r></w:p>"#,
+        ),
+        vec![separate("منCloud Portalإلى Cloud Portal")],
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:rtl/></w:rPr><w:lastRenderedPageBreak/>"#,
+            r#"<w:t>&#1605;&#1606;</w:t><w:tab/></w:r>"#,
+            r#"<w:r><w:rPr><w:rtl w:val="0"/></w:rPr><w:t>Cloud Portal</w:t><w:br/></w:r>"#,
+            r#"<w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">&#1573;&#1604;&#1609; </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rtl w:val="0"/></w:rPr><w:t>Cloud Portal</w:t></w:r></w:p>"#,
+        ),
+    );
+}
+
+#[test]
+fn a_run_is_formatted_before_it_is_split_and_split_before_its_text_changes() {
+    // Every offset in a plan is into the text as it was scanned, so the order
+    // the fixes are applied in decides whether they still mean what they meant.
+    // Given here in the order that would break them.
+    let text = "\u{202b}منصة Cloud Portal\u{202c}";
+    let last = text.len() - "\u{202c}".len();
+    assert_rewrite(
+        &format!(
+            r#"<w:p><w:r><w:rPr><w:sz w:val="32"/><w:rtl/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        ),
+        vec![
+            Fix::RemoveControls(vec![0, last]),
+            separate(text),
+            Fix::SetComplexFormat(vec![format_of(0, text.len(), 16, None)]),
+        ],
+        concat!(
+            r#"<w:p><w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:rtl/></w:rPr>"#,
+            r#"<w:t xml:space="preserve">منصة </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:rtl w:val="0"/></w:rPr>"#,
+            r#"<w:t>Cloud Portal</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:rtl/></w:rPr>"#,
+            r#"<w:t></w:t></w:r></w:p>"#,
+        ),
+    );
+}
+
+#[test]
+fn a_repaired_run_audits_clean_and_says_what_it_said() {
+    // Through the engine rather than by hand: what the rules find in this
+    // paragraph, planned and written, leaves nothing for them to find and the
+    // same text to find it in.
+    let part = concat!(
+        r#"<w:p><w:pPr><w:bidi/><w:jc w:val="start"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/><w:rtl/>"#,
+        r#"<w:lang w:bidi="ar-AE"/></w:rPr>"#,
+        r#"<w:t>تدعم المنصة أنماط Draft / Edit / Print وتلتزم بضوابط Project Guidelines في كل خطوة من خطوات التنفيذ.</w:t></w:r></w:p>"#,
+    );
+    let engine = Engine::with_options(&RepairOptions::default());
+    let before = mirsam_ooxml::docx::scan_xml(PART, part).expect("scan failed");
+    let found: Vec<_> = engine
+        .audit(&before)
+        .diagnostics
+        .iter()
+        .map(|d| d.rule.0)
+        .collect();
+    assert_eq!(found, ["complex-format-missing", "run-direction"]);
+
+    let fixes = engine.plan(&before).into_iter().map(|r| r.fix).collect();
+    let after =
+        mirsam_ooxml::docx::scan_xml(PART, &rewrite(part, fixes)).expect("the repair is XML");
+    assert_eq!(after[0].text, before[0].text);
+    assert!(engine.audit(&after).diagnostics.is_empty(), "{after:#?}");
 }
 
 // ----------------------------------------------------------------------- text
@@ -749,6 +1037,13 @@ fn a_physical_edge_is_not_a_repair_this_format_supports() {
     assert!(!document.supports(&Fix::SetAlignment(Alignment::Left)));
     assert!(!document.supports(&Fix::SetAlignment(Alignment::Right)));
     assert!(document.supports(&Fix::SetAlignment(Alignment::Start)));
+}
+
+#[test]
+fn the_two_repairs_to_a_run_are_ones_this_format_supports() {
+    let document = DocxDocument::open(fixture("quarterly-review.docx")).unwrap();
+    assert!(document.supports(&Fix::SetComplexFormat(Vec::new())));
+    assert!(document.supports(&Fix::SeparateLeftToRight(Vec::new())));
 }
 
 #[test]

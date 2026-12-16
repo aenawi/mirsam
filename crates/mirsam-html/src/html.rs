@@ -7,10 +7,12 @@
 //!
 //! The model did gain vocabulary in §5.2, and the distinction is worth keeping:
 //! [`TextUnit::spans`], [`Properties::inset`] and [`Properties::reversed`] are
-//! three things the web can *say* that OOXML cannot, not three things the web
-//! needed the abstraction bent for. They are read by rules in `mirsam-core`
-//! like every other property, and the other two adapters leave them empty, so
-//! the conformance suite carries refusals rather than skips.
+//! three things the web can *say*, not three things the web needed the
+//! abstraction bent for. They are read by rules in `mirsam-core` like every
+//! other property, and an adapter whose format cannot state one leaves it
+//! empty, so the conformance suite carries refusals rather than skips. Word has
+//! since found a use for the first of them: `w:rtl` is something a document says
+//! about a run.
 //!
 //! ## Where an HTML paragraph comes from
 //!
@@ -28,6 +30,12 @@
 //! first column on the left in a left-to-right box and on the right in a
 //! right-to-left one, which is the same statement `a:bodyPr` makes in
 //! PowerPoint.
+//!
+//! A cell with no text anywhere in it is the one box that is a unit without
+//! having any, and only where something aligns it: what it says is where
+//! whatever goes into it will start. Each paragraph in a table's cells is also
+//! told which edge all the table's Arabic stands at, because a cell holding
+//! `30%` cannot be judged from its own text.
 //!
 //! ## `dir` is a hint the stylesheet can overrule
 //!
@@ -103,6 +111,7 @@ use crate::dom::{Document, Handle, Node};
 use mirsam_core::bidi;
 use mirsam_core::error::{Error, Result};
 use mirsam_core::ports::DocumentReader;
+use mirsam_core::table::shared_edge;
 use mirsam_core::text::{
     Alignment, Bullet, Direction, Inset, Location, Origin, Properties, Resolved, Span, SpanBidi,
     TextUnit, UnitKind,
@@ -467,10 +476,16 @@ impl Inherited {
     }
 }
 
+#[derive(Default)]
 struct TableCursor {
     index: usize,
     row: usize,
     cell: usize,
+    /// Whether the walk is inside a cell of this table, and not in its caption.
+    in_a_cell: bool,
+    /// Where the paragraphs in this table's own cells are among the units, so
+    /// they can be told what they have in common once it closes.
+    cells: Vec<usize>,
 }
 
 struct Walk {
@@ -516,8 +531,7 @@ impl Walk {
             self.tables += 1;
             self.tables_open.push(TableCursor {
                 index: self.tables,
-                row: 0,
-                cell: 0,
+                ..Default::default()
             });
         }
         if name == "tr"
@@ -526,10 +540,10 @@ impl Walk {
             table.row += 1;
             table.cell = 0;
         }
-        if (name == "td" || name == "th")
-            && let Some(table) = self.tables_open.last_mut()
-        {
+        let is_cell = name == "td" || name == "th";
+        if is_cell && let Some(table) = self.tables_open.last_mut() {
             table.cell += 1;
+            table.in_a_cell = true;
         }
 
         if is_block(node) {
@@ -547,11 +561,20 @@ impl Walk {
         for child in children {
             self.descend(&child, &descended);
         }
+        if is_cell && let Some(table) = self.tables_open.last_mut() {
+            table.in_a_cell = false;
+        }
 
         // Containers are emitted on the way out, after the paragraphs they
         // lay out, which is the order the other adapters produce.
         if name == "table" {
             let cursor = self.tables_open.pop();
+            if let Some(cursor) = &cursor {
+                let edge = shared_edge(cursor.cells.iter().map(|&at| &self.units[at]));
+                for &at in &cursor.cells {
+                    self.units[at].table_edge = edge;
+                }
+            }
             self.emit_table(node, cursor, &inherited);
         }
         // One unit either way. An element can lay its text out in columns and
@@ -772,7 +795,13 @@ impl Walk {
         computed: &Computed,
     ) {
         let (text, spans) = self.inline_text(node, state);
-        if text.is_empty() {
+        // A box with no text of its own says nothing, except a table cell with
+        // no text anywhere in it: that one still says where whatever goes into
+        // it will start.
+        let is_an_empty_cell = matches!(name, "td" | "th")
+            && state.alignment.value.is_some()
+            && container_text(node, state.preformatted).trim().is_empty();
+        if text.is_empty() && !is_an_empty_cell {
             return;
         }
         // Under `plaintext` the first strong letter orders this box's text and
@@ -807,6 +836,9 @@ impl Walk {
                 paragraph: Some(self.paragraphs),
                 container: Some(self.container(node, name)),
             });
+        if let Some(table) = self.tables_open.last_mut().filter(|table| table.in_a_cell) {
+            table.cells.push(self.units.len());
+        }
         self.units.push(unit);
     }
 

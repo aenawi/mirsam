@@ -198,8 +198,8 @@ impl fmt::Display for Inset {
 ///
 /// The algorithm is the default and the right answer almost always: it resolves
 /// a run's order from the characters and the base direction, and a document
-/// that says nothing gets it. The other two variants are the document taking
-/// that decision away, in the two different ways a document can.
+/// that says nothing gets it. The other variants are the document taking that
+/// decision away, in the different ways a document can.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(tag = "bidi", content = "direction"))]
@@ -217,6 +217,16 @@ pub enum SpanBidi {
     /// it. `<bdo>`, `unicode-bidi: bidi-override`, and the markup equivalent
     /// of an embedded U+202E RIGHT-TO-LEFT OVERRIDE.
     Imposed(Direction),
+    /// The run is marked as right-to-left *text*. Its letters and its numbers
+    /// keep the direction they have, and everything else in it — the spaces,
+    /// the punctuation, a hyphen — is laid out right to left whatever stands on
+    /// either side. WordprocessingML's `w:rtl`.
+    ///
+    /// Weaker than [`SpanBidi::Imposed`], which turns the letters round as
+    /// well, and right for Arabic, where a space between two words runs right
+    /// to left anyway. It is wrong for a phrase of left-to-right words, whose
+    /// spaces are what hold the words in order.
+    RightToLeft,
 }
 
 /// One inline run of a unit's text that the document delimits.
@@ -263,6 +273,112 @@ impl Span {
     /// finding, never a crash on a user's document.
     pub fn text<'a>(&self, text: &'a str) -> Option<&'a str> {
         text.get(self.offset..self.offset.checked_add(self.len)?)
+    }
+}
+
+/// A stretch of a unit's text, in the byte coordinates [`Span`] uses: what a
+/// repair names when it changes part of a paragraph and leaves the rest alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct TextRange {
+    /// Byte offset of the stretch's first character in the unit's text.
+    pub offset: usize,
+    /// Length of the stretch in bytes.
+    pub len: usize,
+}
+
+impl TextRange {
+    pub fn new(offset: usize, len: usize) -> Self {
+        Self { offset, len }
+    }
+
+    /// The offset of the first byte after the stretch.
+    pub fn end(self) -> usize {
+        self.offset.saturating_add(self.len)
+    }
+
+    /// The stretch's own text, or `None` where it does not fall on character
+    /// boundaries of `text`, for the reason [`Span::text`] gives.
+    pub fn text(self, text: &str) -> Option<&str> {
+        text.get(self.offset..self.offset.checked_add(self.len)?)
+    }
+}
+
+/// A font size, in hundredths of a point.
+///
+/// Fine enough to hold what any format states without rounding: Word counts in
+/// half-points and DrawingML in hundredths. Displayed in points, which is how a
+/// person reads one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct FontSize(pub u32);
+
+impl FontSize {
+    pub fn from_half_points(half_points: u32) -> Self {
+        Self(half_points.saturating_mul(50))
+    }
+
+    /// The size in half-points, rounded to the nearest.
+    pub fn half_points(self) -> u32 {
+        self.0.saturating_add(25) / 50
+    }
+}
+
+impl fmt::Display for FontSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (whole, rest) = (self.0 / 100, self.0 % 100);
+        match rest {
+            0 => write!(f, "{whole} pt"),
+            rest if rest % 10 == 0 => write!(f, "{whole}.{} pt", rest / 10),
+            rest => write!(f, "{whole}.{rest:02} pt"),
+        }
+    }
+}
+
+/// One formatting property that a format states twice on the same run: once for
+/// Latin text and once for complex-script text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Paired<T> {
+    /// What the run itself states for Latin text. `None` when it states
+    /// nothing, whatever a style above it says: a template's size is not a
+    /// request anybody made about this run, which is why the Latin font slot is
+    /// not inherited either.
+    pub latin: Option<T>,
+    /// What the run gets for complex-script text, from wherever it comes.
+    pub complex: Resolved<T>,
+}
+
+impl<T> Default for Paired<T> {
+    fn default() -> Self {
+        Self {
+            latin: None,
+            complex: Resolved::Unset,
+        }
+    }
+}
+
+/// The formatting of one run that is drawn with its complex-script half.
+///
+/// A format that keeps the two halves chooses between them by what the *run* is
+/// marked as, not by which letters are in it. So on a run marked right to left,
+/// the Latin half decides nothing at all: not for the Arabic in it, and not for
+/// the digits beside the Arabic.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ComplexRun {
+    /// Byte offset of the run's first character in the unit's text.
+    pub offset: usize,
+    /// Length of the run in bytes.
+    pub len: usize,
+    pub size: Paired<FontSize>,
+    pub bold: Paired<bool>,
+    pub italic: Paired<bool>,
+}
+
+impl ComplexRun {
+    pub fn range(&self) -> TextRange {
+        TextRange::new(self.offset, self.len)
     }
 }
 
@@ -404,6 +520,16 @@ pub struct TextUnit {
     /// and an adapter that states nothing leaves them silent rather than
     /// answering for it.
     pub spans: Vec<Span>,
+    /// The runs drawn with their complex-script half, in document order, where
+    /// the format keeps one. Empty for a format that has one size and one weight
+    /// for every script, which leaves the rule that reads this silent.
+    pub complex_runs: Vec<ComplexRun>,
+    /// For a paragraph in a table cell, the edge all the right-to-left text in
+    /// that table is laid out at, as [`crate::table::shared_edge`] answers it.
+    ///
+    /// A cell holding `30%` says nothing on its own about which side it belongs
+    /// on. The Arabic it was lined up with does, and that is in other units.
+    pub table_edge: Option<Alignment>,
     pub location: Location,
 }
 
@@ -415,6 +541,8 @@ impl TextUnit {
             text: text.into(),
             props: Properties::default(),
             spans: Vec::new(),
+            complex_runs: Vec::new(),
+            table_edge: None,
             location: Location::default(),
         }
     }
@@ -434,8 +562,46 @@ impl TextUnit {
         self
     }
 
+    pub fn with_complex_runs(mut self, runs: Vec<ComplexRun>) -> Self {
+        self.complex_runs = runs;
+        self
+    }
+
+    pub fn with_table_edge(mut self, edge: Option<Alignment>) -> Self {
+        self.table_edge = edge;
+        self
+    }
+
     pub fn with_location(mut self, location: Location) -> Self {
         self.location = location;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_reads_in_points_whatever_it_was_counted_in() {
+        for (size, shown, half_points) in [
+            (FontSize::from_half_points(32), "16 pt", 32),
+            (FontSize::from_half_points(21), "10.5 pt", 21),
+            (FontSize(1025), "10.25 pt", 21),
+            (FontSize(1005), "10.05 pt", 20),
+            (FontSize(0), "0 pt", 0),
+        ] {
+            assert_eq!(size.to_string(), shown);
+            assert_eq!(size.half_points(), half_points, "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_stretch_that_is_not_in_the_text_has_no_text() {
+        let text = "مرحبا";
+        assert_eq!(TextRange::new(0, 4).text(text), Some("مر"));
+        assert_eq!(TextRange::new(1, 2).text(text), None);
+        assert_eq!(TextRange::new(0, 99).text(text), None);
+        assert_eq!(TextRange::new(usize::MAX, 1).text(text), None);
     }
 }

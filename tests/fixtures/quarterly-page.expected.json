@@ -311,6 +311,82 @@
         "rule": "alignment-unset",
         "severity": "note",
         "unit": "quarterly-page.html#p6"
+      },
+      {
+        "evidence": {
+          "inherited_from": "quarterly-page.html .form td{text-align}",
+          "logical": "هامش الربح",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": false,
+        "location": {
+          "container": "table 2 row 1 cell 1",
+          "paragraph": 20,
+          "part": "quarterly-page.html"
+        },
+        "message": "no alignment of its own; the alignment it inherits is the end edge, which in a right-to-left paragraph is the left one",
+        "rule": "alignment-unset",
+        "severity": "note",
+        "unit": "quarterly-page.html#p20"
+      },
+      {
+        "evidence": {
+          "inherited_from": "quarterly-page.html .form td{text-align}",
+          "logical": "30%",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": false,
+        "location": {
+          "container": "table 2 row 1 cell 2",
+          "paragraph": 21,
+          "part": "quarterly-page.html"
+        },
+        "message": "no alignment of its own, and no Arabic in it; like all the Arabic in its table it inherits the end edge, which is the left one",
+        "rule": "alignment-unset",
+        "severity": "note",
+        "unit": "quarterly-page.html#p21"
+      },
+      {
+        "evidence": {
+          "inherited_from": "quarterly-page.html .form td{text-align}",
+          "logical": "ملاحظات",
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": false,
+        "location": {
+          "container": "table 2 row 2 cell 1",
+          "paragraph": 22,
+          "part": "quarterly-page.html"
+        },
+        "message": "no alignment of its own; the alignment it inherits is the end edge, which in a right-to-left paragraph is the left one",
+        "rule": "alignment-unset",
+        "severity": "note",
+        "unit": "quarterly-page.html#p22"
+      },
+      {
+        "evidence": {
+          "inherited_from": "quarterly-page.html .form td{text-align}",
+          "logical": null,
+          "offenders": [],
+          "visual_declared": null,
+          "visual_expected": null
+        },
+        "fixable": false,
+        "location": {
+          "container": "table 2 row 2 cell 2",
+          "paragraph": 23,
+          "part": "quarterly-page.html"
+        },
+        "message": "no alignment of its own, and no Arabic in it; like all the Arabic in its table it inherits the end edge, which is the left one",
+        "rule": "alignment-unset",
+        "severity": "note",
+        "unit": "quarterly-page.html#p23"
       }
     ],
     "file": "quarterly-page.html",
@@ -325,11 +401,11 @@
     },
     "strict": false,
     "summary": {
-      "arabic_units": 21,
+      "arabic_units": 24,
       "errors": 2,
-      "mixed_units": 6,
-      "notes": 2,
-      "units_scanned": 22,
+      "mixed_units": 7,
+      "notes": 6,
+      "units_scanned": 27,
       "warnings": 12
     }
   },
