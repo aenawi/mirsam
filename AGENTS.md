@@ -80,8 +80,17 @@ is an `alignment-unset` note naming the style.
 signature somebody put on the left of an Arabic letter is stored as the same
 value. Report it as something to look at, not as a proven mistake. Mostly
 English text is reported only beside a direction finding, where correcting the
-direction would move it. A paragraph with no Arabic letters in it, such as a
-table cell holding `30%`, is not judged at all.
+direction would move it. A paragraph with no Arabic letters in it is not judged,
+with one exception.
+
+**A table cell with no Arabic in it goes with the Arabic beside it.** A cell
+holding `30%` does not say which side it belongs on. Where all the right-to-left
+text in its table stands at the end edge and the cell does too, it is reported
+like the Arabic and `--align` moves them together. Moving the Arabic alone would
+leave the number opposite its heading. Numbers on the left under Arabic on the
+right are a design and are not reported. A blank cell lined up the same way is a
+note, with `evidence.logical` null: whatever goes into it will start on the wrong
+side ([ADR 0012](docs/adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md)).
 
 **`alignment-incoherent` never fires on a `.docx`, and that is correct.** It
 reports a *hard* left, which Word has no spelling for. Do not read its silence
@@ -199,7 +208,8 @@ and nothing beside it.
 ### Repairing a Word document, where two things are refused
 
 A `.docx` repair writes `w:pPr/w:bidi`, `w:pPr/w:jc`, `w:rPr/w:lang@w:bidi`,
-`w:rPr/w:rFonts@w:cs`, `w:pPr/w:numPr` and `w:tblPr/w:bidiVisual`, and every
+`w:rPr/w:rFonts@w:cs`, `w:rPr/w:szCs`, `w:rPr/w:bCs`, `w:rPr/w:iCs`,
+`w:rPr/w:rtl`, `w:pPr/w:numPr` and `w:tblPr/w:bidiVisual`, and every
 one of them lands in its schema-sequence position — WordprocessingML's
 property elements are `xsd:sequence`, so a correct element written in the
 wrong place is a document Word offers to repair.
@@ -230,6 +240,28 @@ Three things about it are worth knowing before reading a repair report.
 A paragraph inside a text box is a unit of its own and is repaired as one; the
 paragraph anchoring the box is not repaired through it, and an `mc:Fallback`
 is neither counted nor edited — the same two regions the reader steps over.
+
+### The two rules only Word can currently trigger
+
+Word formats a run twice: `w:sz`, `w:b` and `w:i` for Latin text, `w:szCs`,
+`w:bCs` and `w:iCs` for complex scripts. `w:rtl` or `w:cs` on the run decides
+which set is used, whatever letters are in it. `w:rtl` also makes the run's
+spaces and punctuation go right to left. Each effect has a rule.
+
+- **`complex-format-missing`** — a size, bold or italic stated only in the set
+  that is not used, so the text is drawn without it. `evidence.offenders` gives
+  what was asked for, what the reader gets and the bytes of `evidence.logical`
+  concerned: `16 pt drawn at 11 pt @0..46`. A run that states both sets is never
+  reported, even where they differ. That is how somebody sets Arabic larger than
+  the Latin beside it.
+- **`run-direction`** — left-to-right words in a run marked right to left.
+  `Cloud Portal` can then be laid out with `Portal` first. Reported only where
+  the order changes, and as a warning: the standard leaves the result
+  unspecified, so one application may show the words correctly and another not.
+
+Both are `fixable` and need no option, because the document already holds the
+value. The `run-direction` repair splits the run so that the phrase has one of its
+own. No text changes. See [ADR 0012](docs/adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md).
 
 ### HTML, where the direction is usually not in the document
 
@@ -276,11 +308,13 @@ which is boxes side by side by another property.
 
 They are ordinary rules in `mirsam-core`, registered like every other one, and
 they read vocabulary the shared model gained in M5: `TextUnit::spans`,
-`Properties::inset` and `Properties::reversed`. OOXML can state none of it, so
-the conformance suite carries four refusals rather than four skips, and these
+`Properties::inset` and `Properties::reversed`. OOXML can state almost none of
+it, so the conformance suite carries refusals rather than skips, and these
 rules are structurally silent on `.pptx` and `.docx` in the way
 `complex-font-missing` is structurally silent on HTML. **Do not read that
-silence as coverage that is missing.**
+silence as coverage that is missing, except in one case.** Word's `w:bdo` imposes
+an order as `<bdo>` does, and the Word reader does not read it yet. So
+`bidi-override` not firing on a `.docx` says nothing about whether one is there.
 
 - **`bidi-override`** — `<bdo>`, or `unicode-bidi: bidi-override`, is the
   markup form of an embedded U+202E, and `bidi-control` reports the character
@@ -364,7 +398,8 @@ fix the adapter cannot express yet — listed, never claimed), and `before` and
 Four repairs need a decision the text cannot supply, so they are off until
 asked: `--font <TYPEFACE>` for `complex-font-missing`, `--convert-bullets`
 for `literal-bullet`, `--strip-tatweel` for `tatweel-padding`, and `--align`
-for `alignment-unset` and `alignment-end`. A `literal-bullet` finding in
+for `alignment-unset` and `alignment-end`, the table cells that go with them
+included. A `literal-bullet` finding in
 `after` with `convert_bullets: false` in `options` is not a failed repair; it
 is one you did not request. The same goes for a `tatweel-padding` warning with
 `strip_tatweel: false`, for an `alignment-end` warning with `align: false`, and
@@ -434,6 +469,11 @@ state a situation — Word has no way to write a hard left edge, DrawingML no
 way to write a direction-relative one — returns `Inexpressible` with the
 reason, and the committed list of those refusals is asserted, so a format that
 quietly stopped expressing something fails rather than passes.
+
+An adapter whose format has tables also calls `table::shared_edge` when one
+closes and records the answer on the paragraphs in its cells, the blank ones
+included. `alignment-end` reads it to judge a cell that has no Arabic in it. Word
+and HTML do this; PowerPoint and Excel do not yet.
 
 **Any change to what is reported or written** shows up in the golden corpus:
 `cargo test` compares every `.pptx`, `.docx`, `.xlsx` and `.html` under

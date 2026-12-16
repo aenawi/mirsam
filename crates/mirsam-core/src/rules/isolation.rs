@@ -1,8 +1,8 @@
 //! Rules about text whose order the document decided instead of the algorithm.
 //!
 //! Every other direction rule in this engine asks about a whole unit: what base
-//! direction was declared for it, which edge it starts on. These two ask about a
-//! *part* of one, because that is where the two remaining ways to get
+//! direction was declared for it, which edge it starts on. These three ask about
+//! a *part* of one, because that is where the remaining ways to get
 //! bidirectional text wrong actually live.
 //!
 //! The first is an order the document **imposed**. `<bdo dir="rtl">` and an
@@ -22,18 +22,24 @@
 //! this, and asking whether isolating the run changes anything is how the tool
 //! proves the finding instead of asserting it (ADR 0004).
 //!
-//! Both rules read [`TextUnit::spans`], which an adapter fills in only if its
+//! The third is a run the document marked as the **wrong kind of text**. Word
+//! marks a run right-to-left so that the spaces and punctuation between Arabic
+//! words go the way the words do. Over a phrase of English the same mark turns
+//! round the spaces that were holding the phrase together.
+//!
+//! All three read [`TextUnit::spans`], which an adapter fills in only if its
 //! format can state something about a range. An adapter that says nothing
-//! leaves both rules silent rather than having them guess — a run boundary
-//! cannot be recovered from the characters, and inventing one would report a
-//! defect nobody wrote.
+//! leaves them silent rather than having them guess — a run boundary cannot be
+//! recovered from the characters, and inventing one would report a defect
+//! nobody wrote.
 
 use super::Rule;
 use super::direction::judged_direction;
 use crate::bidi;
 use crate::diagnostic::{Diagnostic, Evidence, RuleId, Severity};
+use crate::fix::Fix;
 use crate::script;
-use crate::text::{Direction, SpanBidi, TextUnit};
+use crate::text::{Direction, Span, SpanBidi, TextRange, TextUnit};
 
 /// The order of a run is imposed by the document rather than resolved.
 ///
@@ -208,6 +214,123 @@ impl Rule for IsolationMissing {
         }
 
         out
+    }
+}
+
+/// Left-to-right words marked as right-to-left text.
+///
+/// The mark decides the direction of everything in the run that has none of its
+/// own. Under Arabic that is the spaces between Arabic words, which already run
+/// that way. Under `Cloud Portal` it is the space that keeps the two words in
+/// order, and turning it round puts `Portal` first. The letters of each word are
+/// untouched, so the page looks like a typing mistake rather than like a
+/// formatting one.
+///
+/// The standard defines the mark that way and then says it "shall not be used
+/// with strongly left-to-right text" and that the behaviour "under that
+/// condition is unspecified" (ISO 29500-1 §17.3.2.30). So this is a warning: the
+/// document is wrong, and whether a reader sees it depends on the application.
+///
+/// Reported only where the order changes (ADR 0004), which is why a single Latin
+/// word is silent. Nothing inside it is the mark's to turn round. And only where
+/// the words themselves are marked: a number after a Latin word, typed on an
+/// Arabic keyboard, is marked and in the order its author typed it in.
+///
+/// Judged under the direction the paragraph will have once its own direction is
+/// right. The two orders can agree in a paragraph declared the wrong way and
+/// come apart when that is repaired, and a repair that uncovered a defect it did
+/// not mention would be this tool creating one.
+pub struct RunDirection;
+
+/// The stretches of `unit` marked as right-to-left text.
+fn marked(unit: &TextUnit) -> (Vec<&Span>, Vec<TextRange>) {
+    unit.spans
+        .iter()
+        .filter(|span| span.bidi == SpanBidi::RightToLeft && span.text(&unit.text).is_some())
+        .map(|span| (span, TextRange::new(span.offset, span.len)))
+        .unzip()
+}
+
+/// The direction the paragraph runs in, or will once the direction rules have
+/// been answered. Those judge only text with Arabic in it.
+fn settled_direction(unit: &TextUnit) -> Direction {
+    if script::has_arabic(&unit.text) {
+        bidi::dominant_direction(&unit.text)
+    } else {
+        let declared = unit.props.direction.effective().copied();
+        declared.unwrap_or(Direction::Ltr)
+    }
+}
+
+impl RunDirection {
+    fn phrases(unit: &TextUnit) -> Vec<TextRange> {
+        let (_, marked) = marked(unit);
+        bidi::phrases_broken_by_marking(&unit.text, settled_direction(unit), &marked)
+    }
+}
+
+impl Rule for RunDirection {
+    fn id(&self) -> RuleId {
+        RuleId("run-direction")
+    }
+
+    fn description(&self) -> &'static str {
+        "Left-to-right words are marked as right-to-left text, which changes the order they come in"
+    }
+
+    fn check(&self, unit: &TextUnit) -> Vec<Diagnostic> {
+        let phrases = Self::phrases(unit);
+        if phrases.is_empty() {
+            return Vec::new();
+        }
+        let (spans, marked) = marked(unit);
+        let base = settled_direction(unit);
+        let declared = bidi::resolve_marked(&unit.text, base, &marked);
+        let expected = bidi::resolve_marked(&unit.text, base, &bidi::without(&marked, &phrases));
+        if declared.visual == expected.visual {
+            return Vec::new();
+        }
+
+        vec![
+            Diagnostic::new(
+                self.id(),
+                Severity::Warning,
+                &unit.id,
+                &unit.location,
+                "left-to-right words are marked as right-to-left text; the mark turns round the \
+                 spaces and punctuation between them, and an application that applies it shows \
+                 the words in the wrong order",
+            )
+            .with_evidence(Evidence {
+                logical: Some(unit.text.clone()),
+                visual_declared: Some(declared.visual),
+                visual_expected: Some(expected.visual),
+                offenders: phrases
+                    .iter()
+                    .filter_map(|phrase| {
+                        let words = phrase.text(&unit.text)?;
+                        Some(format!("{words:?} @{}", phrase.offset))
+                    })
+                    .collect(),
+                // Only where a style marked the run. A run that says so itself
+                // is in the paragraph this finding already names.
+                inherited_from: spans
+                    .iter()
+                    .filter(|span| {
+                        phrases.iter().any(|phrase| {
+                            phrase.offset < span.offset + span.len && span.offset < phrase.end()
+                        })
+                    })
+                    .find(|span| span.origin.part != unit.location.part)
+                    .map(|span| span.origin.to_string()),
+            })
+            .fixable(),
+        ]
+    }
+
+    fn fix(&self, unit: &TextUnit) -> Option<Fix> {
+        let phrases = Self::phrases(unit);
+        (!phrases.is_empty()).then_some(Fix::SeparateLeftToRight(phrases))
     }
 }
 
@@ -411,6 +534,151 @@ mod tests {
         // proven case, not the suspicious one (ADR 0004).
         let text = "ارتفع الأداء في Q4 الربع الرابع";
         let unit = rtl(with_run(text, "Q4", SpanBidi::Plain));
+        assert!(IsolationMissing.check(&unit).is_empty());
+    }
+
+    // ------------------------------------------------------- run-direction
+
+    const PHRASE: &str = "توفر منصة Cloud Portal إدارة موحدة";
+
+    /// The unit with everything in `runs` marked as right-to-left text, the way
+    /// a Word paragraph states it.
+    fn marked_runs(text: &str, runs: &[&str]) -> TextUnit {
+        let spans = runs
+            .iter()
+            .map(|run| {
+                let offset = text.find(run).expect("the run is in the text");
+                Span::new(
+                    offset,
+                    run.len(),
+                    SpanBidi::RightToLeft,
+                    Origin::new("word/document.xml", "r/rPr@rtl"),
+                )
+            })
+            .collect();
+        let mut unit = rtl(TextUnit::new("word/document.xml#p1", text)).with_spans(spans);
+        unit.location.part = "word/document.xml".to_string();
+        unit
+    }
+
+    #[test]
+    fn a_phrase_marked_right_to_left_is_reported_with_both_orders() {
+        let found = RunDirection.check(&marked_runs(PHRASE, &[PHRASE]));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert!(found[0].fixable);
+        let evidence = &found[0].evidence;
+        assert!(
+            evidence
+                .visual_declared
+                .as_deref()
+                .is_some_and(|order| order.contains("Portal Cloud")),
+            "{evidence:#?}"
+        );
+        assert!(
+            evidence
+                .visual_expected
+                .as_deref()
+                .is_some_and(|order| order.contains("Cloud Portal")),
+            "{evidence:#?}"
+        );
+        let at = PHRASE.find("Cloud").expect("it is in there");
+        assert_eq!(evidence.offenders, [format!("\"Cloud Portal\" @{at}")]);
+        // The run says so itself, in the paragraph the finding names.
+        assert_eq!(evidence.inherited_from, None);
+        assert_eq!(
+            RunDirection.fix(&marked_runs(PHRASE, &[PHRASE])),
+            Some(Fix::SeparateLeftToRight(vec![TextRange::new(
+                at,
+                "Cloud Portal".len()
+            )]))
+        );
+    }
+
+    #[test]
+    fn a_mark_that_came_from_a_style_names_the_style() {
+        let mut unit = marked_runs(PHRASE, &[PHRASE]);
+        unit.spans[0].origin = Origin::new("word/styles.xml", "style[Arabic]/rPr@rtl");
+        assert_eq!(
+            RunDirection.check(&unit)[0]
+                .evidence
+                .inherited_from
+                .as_deref(),
+            Some("word/styles.xml style[Arabic]/rPr@rtl")
+        );
+        // And only where that run is the one at fault.
+        let mut unit = marked_runs(PHRASE, &["توفر منصة ", "Cloud Portal إدارة موحدة"]);
+        unit.spans[0].origin = Origin::new("word/styles.xml", "style[Arabic]/rPr@rtl");
+        assert_eq!(RunDirection.check(&unit)[0].evidence.inherited_from, None);
+    }
+
+    #[test]
+    fn a_correctly_marked_paragraph_is_silent() {
+        // How Word stores the same line: the Arabic marked, the English not.
+        let unit = marked_runs(PHRASE, &["توفر منصة ", " إدارة موحدة"]);
+        assert!(RunDirection.check(&unit).is_empty());
+        assert_eq!(RunDirection.fix(&unit), None);
+        // And how it stores a year typed after a Latin word, once the writer has
+        // gone back to an Arabic keyboard.
+        let text = "ارتفعت الإيرادات في Q4 2026 فقط";
+        let unit = marked_runs(text, &["ارتفعت الإيرادات في ", " 2026 فقط"]);
+        assert!(RunDirection.check(&unit).is_empty());
+        // A document that marks nothing states nothing, and neither does one
+        // that says something else about the run.
+        for bidi in [SpanBidi::Plain, SpanBidi::Isolated] {
+            let unit = rtl(with_run(PHRASE, "Cloud Portal", bidi));
+            assert!(RunDirection.check(&unit).is_empty(), "{bidi:?}");
+        }
+    }
+
+    #[test]
+    fn marking_that_changes_no_order_is_silent() {
+        for text in [
+            "ارتفع الأداء في الربع الرابع.",
+            "مؤشرات KPIs الرئيسية",
+            "ارتفع الأداء بنسبة 25% في 2026",
+            "من 30-40 عميلاً",
+        ] {
+            let unit = marked_runs(text, &[text]);
+            assert!(RunDirection.check(&unit).is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_order_judged_is_the_one_the_paragraph_will_have() {
+        // Arabic declared left to right. In that paragraph the mark happens to
+        // move nothing, and `direction-mismatch` is about to make it right to
+        // left, where it does.
+        let mut unit = marked_runs(PHRASE, &[PHRASE]);
+        for direction in [
+            Resolved::Explicit(Direction::Ltr),
+            Resolved::Unset,
+            Resolved::Explicit(Direction::Rtl),
+        ] {
+            unit.props.direction = direction;
+            assert_eq!(RunDirection.check(&unit).len(), 1, "{unit:#?}");
+        }
+        // And English in a paragraph that reads left to right keeps its order
+        // whatever it is marked, because the pieces are laid out left to right.
+        let english = "Revenue for قطاع الطاقة rose in the fourth quarter";
+        let unit = marked_runs(english, &[english]);
+        assert!(RunDirection.check(&unit).is_empty());
+    }
+
+    #[test]
+    fn a_phrase_with_no_arabic_beside_it_is_judged_by_what_is_declared() {
+        // A table cell holding nothing but a product name. Nothing here says it
+        // reads right to left except the document, which says it twice.
+        let mut unit = marked_runs("Cloud Portal", &["Cloud Portal"]);
+        assert_eq!(RunDirection.check(&unit).len(), 1);
+        unit.props.direction = Resolved::Unset;
+        assert!(RunDirection.check(&unit).is_empty());
+    }
+
+    #[test]
+    fn a_marked_run_is_none_of_the_other_two_rules_findings() {
+        let unit = marked_runs(PHRASE, &[PHRASE]);
+        assert!(BidiOverride.check(&unit).is_empty());
         assert!(IsolationMissing.check(&unit).is_empty());
     }
 

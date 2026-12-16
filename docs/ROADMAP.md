@@ -108,6 +108,11 @@ DOCX reuses the OOXML package layer; only the vocabulary differs
   skipped in it. Two repairs are refused, and both refusals are the format's:
   Word cannot state a physical edge, and a typed bullet can only join a list
   the document already defines. See [`PLAN.md`](PLAN.md) §3.6.
+- **Landed:** what a run says about itself. `complex-format-missing` reports a
+  size, bold or italic that reaches only a run's Latin text, and `run-direction`
+  English words marked as right-to-left text. Both are repaired. See
+  [ADR 0012](adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md).
+- Order imposed or embedded by markup: `w:bdo` and `w:dir` are not read.
 - Numbering and fields.
 
 **Done when** the writer lands and `repair` stops refusing. **Met.** The

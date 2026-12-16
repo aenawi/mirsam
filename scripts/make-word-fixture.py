@@ -14,9 +14,10 @@ Writes two documents:
   tests/fixtures/quarterly-review-correct.docx
       The same document authored correctly: `w:bidi` on every Arabic
       paragraph or on the style above it, the start edge, an Arabic tag, a
-      complex-script font wherever a Latin one is set, a real numbered list
-      instead of a typed glyph, no controls, no presentation forms, and
-      `w:bidiVisual` on the table.
+      complex-script font wherever a Latin one is set, a complex-script size
+      and weight wherever a Latin one is, English words left out of the
+      `w:rtl` mark, a real numbered list instead of a typed glyph, no controls,
+      no presentation forms, and `w:bidiVisual` on the table.
       mirsam must leave it completely alone, which is what makes `audit`
       exit code 0 provable for `.docx` and not only for `.pptx`.
 
@@ -83,6 +84,18 @@ TABLE_CELLS = [
     ["الإيرادات", "12.4", "15.5"],
 ]
 
+# A form: Arabic, a number beside it, and a cell left for somebody to fill in.
+FORM_CELLS = [
+    ["المؤشر", "النسبة"],
+    ["هامش الربح", "30%"],
+    ["ملاحظات", ""],
+]
+
+SUBHEADING = "المؤشرات الرئيسية للأداء"
+
+# One Arabic sentence with a product name in it, in the pieces Word keeps it in.
+BEFORE, PRODUCT, AFTER = "توفر منصة ", "Cloud Portal", " إدارة موحدة للفروع."
+
 HEADER = "شركة المثال — تقرير داخلي"
 
 
@@ -119,8 +132,13 @@ def p_pr(*, style=None, num=False, bidi=None, jc=None, run=""):
     return f"<w:pPr>{body}</w:pPr>" if body else ""
 
 
-def r_pr(*, latin=None, complex_font=None, cstheme=None, lang=None, rtl=None):
-    """A `w:rPr`, children again in CT_RPr's declared order."""
+def r_pr(*, latin=None, complex_font=None, cstheme=None, lang=None, rtl=None,
+         size=None, size_cs=None, bold=False, bold_cs=False):
+    """A `w:rPr`, children again in CT_RPr's declared order.
+
+    The `_cs` of each pair is the half a run marked `w:rtl` is drawn with, and
+    the other half then has no effect. Sizes are in points.
+    """
     body = ""
     fonts = ""
     if latin is not None:
@@ -131,6 +149,14 @@ def r_pr(*, latin=None, complex_font=None, cstheme=None, lang=None, rtl=None):
         fonts += f' w:cstheme="{cstheme}"'
     if fonts:
         body += f"<w:rFonts{fonts}/>"
+    if bold:
+        body += "<w:b/>"
+    if bold_cs:
+        body += "<w:bCs/>"
+    if size is not None:
+        body += f'<w:sz w:val="{size * 2}"/>'
+    if size_cs is not None:
+        body += f'<w:szCs w:val="{size_cs * 2}"/>'
     if rtl is not None:
         body += f'<w:rtl w:val="{1 if rtl else 0}"/>'
     if lang is not None:
@@ -138,14 +164,31 @@ def r_pr(*, latin=None, complex_font=None, cstheme=None, lang=None, rtl=None):
     return body
 
 
+def run_of(text, properties):
+    """One `w:r` holding `text`, over a `w:rPr` body."""
+    return (
+        f"<w:r>{f'<w:rPr>{properties}</w:rPr>' if properties else ''}"
+        f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+    )
+
+
 def paragraph(text, *, style=None, num=False, bidi=None, jc=None, **run):
     """One `w:p` holding one run."""
     properties = r_pr(**run)
     return (
         f"<w:p>{p_pr(style=style, num=num, bidi=bidi, jc=jc, run=properties)}"
-        f"<w:r>{f'<w:rPr>{properties}</w:rPr>' if properties else ''}"
-        f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>'
+        f"{run_of(text, properties)}</w:p>"
     )
+
+
+def mixed_paragraph(pieces, *, bidi=None, jc=None, **run):
+    """One `w:p` holding a run for each `(text, rtl)` in `pieces`.
+
+    How Word stores a line of both languages: the Arabic marked `w:rtl`, and the
+    English in a run of its own with no mark on it.
+    """
+    runs = "".join(run_of(text, r_pr(rtl=rtl, **run)) for text, rtl in pieces)
+    return f"<w:p>{p_pr(bidi=bidi, jc=jc)}{runs}</w:p>"
 
 
 def table(rows, *, style=None, bidi_visual=None, cell_bidi=None, cell_jc=None,
@@ -254,7 +297,7 @@ def styles_part():
     defaults = (
         "<w:docDefaults>"
         "<w:rPrDefault><w:rPr>"
-        f"{r_pr(latin='Calibri', cstheme='minorBidi')}"
+        f"{r_pr(latin='Calibri', cstheme='minorBidi', size=11, size_cs=11)}"
         "</w:rPr></w:rPrDefault>"
         "<w:pPrDefault><w:pPr></w:pPr></w:pPrDefault>"
         "</w:docDefaults>"
@@ -372,6 +415,20 @@ def defective_body():
             # a note, naming `ArabicBody`.
             paragraph(ARABIC, style="ArabicBody", lang="ar-SA",
                       complex_font="Dubai"),
+            # Sixteen points and bold, for Latin text only. The run is marked
+            # `w:rtl`, so it is drawn with the other half and comes out regular
+            # at the document's 11 points.
+            paragraph(SUBHEADING, bidi=True, jc="start", lang="ar-SA",
+                      complex_font="Dubai", rtl=True, size=16, bold=True),
+            # One run over the whole sentence, with the mark on the English
+            # words as well.
+            paragraph(BEFORE + PRODUCT + AFTER, bidi=True, jc="start",
+                      lang="ar-SA", complex_font="Dubai", rtl=True),
+            # A table aligned right, all of it, which is the left here. The
+            # Arabic is reported for itself. The number and the empty cell say
+            # nothing on their own, and are reported for standing with it.
+            table(FORM_CELLS, style="RtlTable", cell_bidi=True, cell_jc="right",
+                  cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
         ]
     )
 
@@ -407,6 +464,19 @@ def correct_body():
             # says which way it runs, so the first letter decides nothing.
             paragraph(ACRONYM_FIRST, jc="start", lang="ar-SA",
                       complex_font="Dubai"),
+            # Both halves stated, so the Arabic is drawn the way it asks to be.
+            paragraph(SUBHEADING, bidi=True, jc="start", lang="ar-SA",
+                      complex_font="Dubai", rtl=True, size=16, size_cs=16,
+                      bold=True, bold_cs=True),
+            # And stated differently: Arabic set larger than the Latin beside
+            # it, and not made bold with it. Somebody chose that.
+            paragraph(SUBHEADING, bidi=True, jc="start", lang="ar-SA",
+                      complex_font="Dubai", rtl=True, size=16, size_cs=18),
+            mixed_paragraph([(BEFORE, True), (PRODUCT, None), (AFTER, True)],
+                            bidi=True, jc="start", lang="ar-SA",
+                            complex_font="Dubai"),
+            table(FORM_CELLS, style="RtlTable", cell_bidi=True, cell_jc="start",
+                  cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
         ]
     )
 

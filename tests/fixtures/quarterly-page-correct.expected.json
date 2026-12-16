@@ -12,11 +12,11 @@
     },
     "strict": false,
     "summary": {
-      "arabic_units": 11,
+      "arabic_units": 13,
       "errors": 0,
-      "mixed_units": 2,
+      "mixed_units": 3,
       "notes": 0,
-      "units_scanned": 12,
+      "units_scanned": 16,
       "warnings": 0
     }
   },

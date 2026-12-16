@@ -13,7 +13,7 @@
 
 use mirsam_core::DocumentReader;
 use mirsam_core::text::{Origin, Resolved, TextUnit};
-use mirsam_core::{Alignment, Bullet, Direction, Engine};
+use mirsam_core::{Alignment, Bullet, ComplexRun, Direction, Engine, FontSize};
 use mirsam_ooxml::StyleSheet;
 use mirsam_ooxml::docx::{DocxDocument, scan_xml, scan_xml_with};
 use mirsam_ooxml::inherit::FontScheme;
@@ -488,6 +488,166 @@ fn a_paragraph_that_removes_its_list_has_none_to_inherit() {
     assert!(findings(&units).contains(&"literal-bullet".to_string()));
 }
 
+// ------------------------------------------------------ what a run is drawn with
+
+/// The one run of a paragraph, as it is drawn under `sheet`, the run being
+/// marked right to left and stating whatever else is in `r_pr`.
+fn drawn(p_pr: &str, r_pr: &str, sheet: &StyleSheet) -> ComplexRun {
+    let r_pr = format!("<w:rPr>{r_pr}<w:rtl/></w:rPr>");
+    let mut runs = resolve_with_run(p_pr, &r_pr, sheet).complex_runs;
+    assert_eq!(runs.len(), 1, "{r_pr}");
+    runs.remove(0)
+}
+
+#[test]
+fn a_size_for_complex_scripts_comes_from_the_nearest_style_that_states_one() {
+    let sheet = sheet(
+        "<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/>\
+         </w:rPr></w:rPrDefault></w:docDefaults>\
+         <w:style w:type=\"paragraph\" w:styleId=\"Body\"><w:rPr><w:szCs w:val=\"28\"/></w:rPr></w:style>\
+         <w:style w:type=\"character\" w:styleId=\"Big\"><w:rPr><w:szCs w:val=\"40\"/></w:rPr></w:style>",
+    );
+    let body = "<w:pPr><w:pStyle w:val=\"Body\"/></w:pPr>";
+    let big = "<w:rStyle w:val=\"Big\"/>";
+    for (p_pr, r_pr, points, property) in [
+        ("", "", 11, "docDefaults/rPrDefault/rPr@szCs"),
+        (body, "", 14, "style[Body]/rPr@szCs"),
+        (body, big, 20, "style[Big]/rPr@szCs"),
+    ] {
+        let run = drawn(p_pr, r_pr, &sheet);
+        let (size, origin) = inherited(&run.size.complex);
+        assert_eq!(*size, FontSize::from_half_points(points * 2));
+        assert_eq!(origin.part, STYLES);
+        assert_eq!(origin.property, property);
+        // What the same sources say about Latin text is not something anybody
+        // asked of this run.
+        assert_eq!(run.size.latin, None);
+    }
+    assert_eq!(
+        drawn(body, "<w:szCs w:val=\"18\"/>", &sheet).size.complex,
+        Resolved::Explicit(FontSize::from_half_points(18))
+    );
+}
+
+#[test]
+fn bold_for_complex_scripts_is_switched_by_each_level_that_states_it() {
+    // ECMA-376 Part 1 §17.7.3. Each row is what the document defaults, the
+    // paragraph style and the character style say, and what comes of it.
+    for (defaults, paragraph, character, expected) in [
+        (None, None, None, None),
+        (None, Some(true), None, Some(true)),
+        (None, None, Some(true), Some(true)),
+        (None, Some(true), Some(true), Some(false)),
+        (None, Some(true), Some(false), Some(true)),
+        (Some(false), None, None, Some(false)),
+        (Some(false), Some(true), None, Some(true)),
+        (Some(true), None, None, Some(true)),
+        // Nothing but the run itself turns these two back off.
+        (Some(true), Some(true), None, Some(true)),
+        (Some(true), Some(false), Some(false), Some(true)),
+    ] {
+        let stating = |value: Option<bool>| match value {
+            Some(on) => format!(
+                "<w:rPr><w:bCs w:val=\"{0}\"/><w:iCs w:val=\"{0}\"/></w:rPr>",
+                u8::from(on)
+            ),
+            None => String::new(),
+        };
+        let sheet = sheet(&format!(
+            "<w:docDefaults><w:rPrDefault>{}</w:rPrDefault></w:docDefaults>\
+             <w:style w:type=\"paragraph\" w:styleId=\"P\">{}</w:style>\
+             <w:style w:type=\"character\" w:styleId=\"C\">{}</w:style>",
+            stating(defaults),
+            stating(paragraph),
+            stating(character),
+        ));
+        let p_pr = "<w:pPr><w:pStyle w:val=\"P\"/></w:pPr>";
+        let run = drawn(p_pr, "<w:rStyle w:val=\"C\"/>", &sheet);
+        let row = format!("{defaults:?} {paragraph:?} {character:?}");
+        assert_eq!(run.bold.complex.effective().copied(), expected, "{row}");
+        assert_eq!(run.italic.complex.effective().copied(), expected, "{row}");
+
+        // What the run says about itself is the last word.
+        for on in [true, false] {
+            let own = format!("<w:rStyle w:val=\"C\"/><w:bCs w:val=\"{}\"/>", u8::from(on));
+            assert_eq!(
+                drawn(p_pr, &own, &sheet).bold.complex,
+                Resolved::Explicit(on),
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_style_and_the_one_it_is_based_on_are_one_level_and_answer_once() {
+    // Two bold styles in one chain are a bold heading over a bold base, and not
+    // a level switching the other off.
+    let sheet = sheet(
+        "<w:style w:type=\"paragraph\" w:styleId=\"Base\"><w:rPr><w:bCs/></w:rPr></w:style>\
+         <w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:basedOn w:val=\"Base\"/>\
+           <w:rPr><w:bCs/></w:rPr></w:style>",
+    );
+    let run = drawn("<w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>", "", &sheet);
+    let (bold, origin) = inherited(&run.bold.complex);
+    assert!(*bold);
+    assert_eq!(origin.property, "style[Heading1]/rPr@bCs");
+}
+
+#[test]
+fn a_style_can_mark_a_run_right_to_left_and_a_nearer_one_can_unmark_it() {
+    let sheet = sheet(
+        "<w:style w:type=\"paragraph\" w:styleId=\"Arabic\"><w:rPr><w:rtl/></w:rPr></w:style>\
+         <w:style w:type=\"character\" w:styleId=\"Latin\"><w:rPr><w:rtl w:val=\"0\"/></w:rPr></w:style>",
+    );
+    let p_pr = "<w:pPr><w:pStyle w:val=\"Arabic\"/></w:pPr>";
+
+    let unit = resolve(p_pr, &sheet);
+    assert_eq!(unit.complex_runs.len(), 1);
+    assert_eq!(unit.spans.len(), 1);
+    assert_eq!(unit.spans[0].origin.part, STYLES);
+    assert_eq!(unit.spans[0].origin.property, "style[Arabic]/rPr@rtl");
+
+    for r_pr in ["<w:rStyle w:val=\"Latin\"/>", "<w:rtl w:val=\"0\"/>"] {
+        let unit = resolve_with_run(p_pr, &format!("<w:rPr>{r_pr}</w:rPr>"), &sheet);
+        assert!(unit.complex_runs.is_empty(), "{r_pr}");
+        assert!(unit.spans.is_empty(), "{r_pr}");
+    }
+}
+
+#[test]
+fn a_heading_sized_for_latin_text_only_is_reported_with_what_supplies_its_size() {
+    // The document this rule was written for: a 16-point bold heading over
+    // defaults of 11 points, and nothing in it bold or 16 points.
+    let sheet = sheet(
+        "<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/>\
+         </w:rPr></w:rPrDefault></w:docDefaults>",
+    );
+    let unit = resolve_with_run(
+        "",
+        "<w:rPr><w:b/><w:sz w:val=\"32\"/><w:rtl/></w:rPr>",
+        &sheet,
+    );
+    let report = Engine::with_default_rules().audit(&[unit]);
+    let found = report
+        .diagnostics
+        .iter()
+        .find(|d| d.rule.0 == "complex-format-missing")
+        .expect("the heading is reported");
+    let len = ARABIC.len();
+    assert_eq!(
+        found.evidence.offenders,
+        [
+            format!("16 pt drawn at 11 pt @0..{len}"),
+            format!("bold drawn regular @0..{len}"),
+        ]
+    );
+    assert_eq!(
+        found.evidence.inherited_from.as_deref(),
+        Some("word/styles.xml docDefaults/rPrDefault/rPr@szCs")
+    );
+}
+
 // -------------------------------------------------------------- table styles
 
 /// A `word/document.xml` holding one Arabic table over the given `w:tblPr`.
@@ -614,6 +774,23 @@ fn a_table_style_answers_the_paragraphs_in_its_cells_below_their_own_style() {
         "{found:?}"
     );
     assert!(!found.contains(&"alignment-unset".to_string()), "{found:?}");
+}
+
+#[test]
+fn a_table_style_answers_for_the_runs_in_its_cells_too() {
+    let sheet = sheet(
+        "<w:style w:type=\"table\" w:styleId=\"ArabicGrid\">\
+           <w:rPr><w:rtl/><w:szCs w:val=\"18\"/></w:rPr></w:style>",
+    );
+    let xml = table_document("<w:tblPr><w:tblStyle w:val=\"ArabicGrid\"/></w:tblPr>");
+    let units = scan_xml_with(PART, &xml, Some(&sheet)).unwrap();
+    let cell = units
+        .iter()
+        .find(|u| u.kind == mirsam_core::UnitKind::Paragraph)
+        .unwrap();
+    let (size, origin) = inherited(&cell.complex_runs[0].size.complex);
+    assert_eq!(*size, FontSize::from_half_points(18));
+    assert_eq!(origin.property, "style[ArabicGrid]/rPr@szCs");
 }
 
 #[test]

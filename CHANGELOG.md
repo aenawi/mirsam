@@ -29,6 +29,28 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
   `alignment-unset` note that names the style. The reasoning, and what it costs,
   is in [ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
 
+- **`complex-format-missing`.** Word formats a run twice, with `w:sz` and `w:b`
+  for Latin text and `w:szCs` and `w:bCs` for complex scripts, and a run marked
+  `w:rtl` is drawn with the second set only. A heading that states 16-point bold
+  in the first is drawn like body text. The finding says what the run asks for and
+  what it gets, and the repair copies the run's own values across. A run that
+  states both sets is never reported, even where they differ. Reasoning and limits
+  for this rule and the next two entries are in
+  [ADR 0012](docs/adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md).
+
+- **`run-direction`.** English words inside a run marked `w:rtl` can be laid out
+  in the wrong order, because the mark also decides which way the spaces between
+  them go. The repair gives the phrase a run of its own without the mark and
+  leaves the text as it was. A warning: the standard does not say what an
+  application does with such a run, and LibreOffice shows the words correctly.
+
+- **Table cells with no Arabic in them, under `alignment-end` and
+  `alignment-unset`.** `--align` used to move a column's Arabic heading to the
+  right and leave the `30%` under it on the left. A cell that stands at the end
+  edge with all the Arabic in its table is now reported and moved with it. A blank
+  cell lined up the same way is a note. Word tables are repaired, and HTML tables
+  are reported.
+
 - **`mirsam-pdf`, the PDF object layer.** The package layer of a format that is
   not a package: both spellings of the cross-reference table, `/Prev` chains,
   hybrid-reference files, object streams, the general-purpose stream filters,

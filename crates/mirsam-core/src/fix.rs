@@ -4,8 +4,46 @@
 //! that in DrawingML, WordprocessingML or CSS. Keeping `Fix` free of format
 //! vocabulary is what lets one rule serve every document type.
 
-use crate::text::{Alignment, Direction, UnitId};
+use crate::text::{Alignment, Direction, FontSize, TextRange, UnitId};
 use std::fmt;
+
+/// The complex-script formatting to write on one run, by the byte range the run
+/// has in the unit's text. A property that is `None` is left as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ComplexFormat {
+    pub offset: usize,
+    pub len: usize,
+    pub size: Option<FontSize>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+}
+
+impl ComplexFormat {
+    pub fn range(&self) -> TextRange {
+        TextRange::new(self.offset, self.len)
+    }
+
+    /// The properties `formats` write between them, for a report: `size and
+    /// bold`.
+    pub(crate) fn properties(formats: &[Self]) -> &'static str {
+        let written = |has: fn(&Self) -> bool| formats.iter().any(has);
+        match (
+            written(|format| format.size.is_some()),
+            written(|format| format.bold.is_some()),
+            written(|format| format.italic.is_some()),
+        ) {
+            (true, true, true) => "size, bold and italic",
+            (true, true, false) => "size and bold",
+            (true, false, true) => "size and italic",
+            (true, false, false) => "size",
+            (false, true, true) => "bold and italic",
+            (false, true, false) => "bold",
+            (false, false, true) => "italic",
+            (false, false, false) => "formatting",
+        }
+    }
+}
 
 /// One mechanical change to a text unit.
 ///
@@ -25,6 +63,12 @@ pub enum Fix {
     /// BCP-47 tag, e.g. `ar-AE`.
     SetLanguage(String),
     SetComplexFont(String),
+    /// Write the size, bold or italic each run states for Latin text into its
+    /// complex-script half as well.
+    SetComplexFormat(Vec<ComplexFormat>),
+    /// Take these stretches out of the right-to-left marking they are in, and
+    /// leave the rest of each run marked. The text itself does not change.
+    SeparateLeftToRight(Vec<TextRange>),
     /// Remove explicit bidi controls. Byte offsets into the unit's text,
     /// ascending; the adapter must apply them back-to-front.
     RemoveControls(Vec<usize>),
@@ -49,6 +93,17 @@ impl fmt::Display for Fix {
             Self::SetAlignment(alignment) => write!(f, "set alignment {alignment}"),
             Self::SetLanguage(tag) => write!(f, "set language {tag}"),
             Self::SetComplexFont(typeface) => write!(f, "set complex-script font {typeface:?}"),
+            Self::SetComplexFormat(runs) => write!(
+                f,
+                "set complex-script {} on {} run(s)",
+                ComplexFormat::properties(runs),
+                runs.len()
+            ),
+            Self::SeparateLeftToRight(phrases) => write!(
+                f,
+                "take {} left-to-right phrase(s) out of the right-to-left marking",
+                phrases.len()
+            ),
             Self::RemoveControls(offsets) => {
                 write!(f, "remove {} explicit bidi control(s)", offsets.len())
             }
@@ -76,6 +131,35 @@ impl Repair {
         Self {
             unit: unit.clone(),
             fix,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_formatting_repair_names_the_properties_it_writes() {
+        let run = |size, bold, italic| ComplexFormat {
+            offset: 0,
+            len: 4,
+            size,
+            bold,
+            italic,
+        };
+        let size = Some(FontSize::from_half_points(32));
+        for (runs, line) in [
+            (
+                vec![run(size, None, None)],
+                "set complex-script size on 1 run(s)",
+            ),
+            (
+                vec![run(size, None, None), run(None, Some(true), Some(false))],
+                "set complex-script size, bold and italic on 2 run(s)",
+            ),
+        ] {
+            assert_eq!(Fix::SetComplexFormat(runs).to_string(), line);
         }
     }
 }

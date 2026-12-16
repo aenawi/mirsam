@@ -517,7 +517,7 @@ fn a_formula_result_with_no_arabic_in_it_is_not_named() {
 }
 
 #[test]
-fn the_three_repairs_spreadsheetml_cannot_express_are_refused_and_the_rest_are_not() {
+fn the_repairs_spreadsheetml_cannot_express_are_refused_and_the_rest_are_not() {
     let book = write(&Parts {
         sheet: &column(&[ARABIC]),
         ..Parts::default()
@@ -527,6 +527,8 @@ fn the_three_repairs_spreadsheetml_cannot_express_are_refused_and_the_rest_are_n
         Fix::SetLanguage("ar-SA".into()),
         Fix::SetComplexFont("Dubai".into()),
         Fix::ConvertLiteralBullet { marker: '•' },
+        Fix::SetComplexFormat(Vec::new()),
+        Fix::SeparateLeftToRight(Vec::new()),
     ] {
         assert!(!document.supports(&refused), "{refused:?}");
     }

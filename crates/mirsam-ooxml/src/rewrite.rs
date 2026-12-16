@@ -375,6 +375,13 @@ fn apply_to_paragraph(
                 edit_tag(para, bullet, |tag| set_attribute(tag, "char", &marker));
             }
 
+            Fix::SetComplexFormat(_) | Fix::SeparateLeftToRight(_) => {
+                return Err(Error::Format(format!(
+                    "cannot {fix}; a DrawingML run has one size and one weight for every \
+                     script, and no direction of its own that this tool writes"
+                )));
+            }
+
             Fix::RemoveControls(_) | Fix::RemoveTatweel(_) | Fix::NormalizePresentationForms => {}
         }
     }

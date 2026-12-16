@@ -7,7 +7,7 @@ use crate::rels::RelationshipGraph;
 use crate::rewrite::{self, Inherited, PartPlan};
 use crate::token::is_true;
 use mirsam_core::error::{Error, Result};
-use mirsam_core::fix::Repair;
+use mirsam_core::fix::{Fix, Repair};
 use mirsam_core::ports::{DocumentReader, DocumentWriter};
 use mirsam_core::text::{
     Alignment, Bullet, Direction, Location, Origin, Properties, Resolved, TextUnit, UnitId,
@@ -561,6 +561,16 @@ impl DocumentReader for PptxDocument {
 }
 
 impl DocumentWriter for PptxDocument {
+    /// Whether DrawingML can express `fix`.
+    ///
+    /// The two repairs to a run are refused, and no unit this adapter produces
+    /// asks for either. An `a:rPr` has one size and one weight for every script,
+    /// so there is no second half to fill in; and this reader takes nothing from
+    /// a run about its direction, so there is no marking to take a phrase out of.
+    fn supports(&self, fix: &Fix) -> bool {
+        !matches!(fix, Fix::SetComplexFormat(_) | Fix::SeparateLeftToRight(_))
+    }
+
     /// Stage repairs against the parts they name.
     ///
     /// Repairs are grouped by part and then by paragraph, so a part is read

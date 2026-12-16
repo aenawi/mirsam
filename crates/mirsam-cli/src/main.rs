@@ -107,8 +107,10 @@ enum Command {
         /// Write an explicit start-edge alignment on right-to-left paragraphs
         /// that have none of their own, or that are aligned to their end edge —
         /// in Word, `right` on a right-to-left paragraph, which Word lays out on
-        /// the left. Opt-in: it moves text on the page, and a signature placed
-        /// on the left on purpose is stored exactly as a mistake is.
+        /// the left. A table cell holding a number or nothing moves with the
+        /// Arabic it is lined up with. Opt-in: it moves text on the page, and a
+        /// signature placed on the left on purpose is stored exactly as a
+        /// mistake is.
         #[arg(long)]
         align: bool,
         /// Replace OUTPUT if it already exists. Never permits OUTPUT to be INPUT.

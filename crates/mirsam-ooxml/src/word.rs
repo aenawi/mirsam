@@ -51,6 +51,26 @@
 //! `word/numbering.xml`, its content-type override and its relationship is
 //! three new parts rather than an edit.
 //!
+//! ## Two repairs are to a run rather than to its paragraph
+//!
+//! `SetComplexFormat` writes `w:szCs`, `w:bCs` and `w:iCs` on the runs it names,
+//! and no others: a run that was already formatted for both scripts keeps what
+//! its author gave it. The paragraph mark's own formatting is completed beside
+//! them, from what the mark itself states.
+//!
+//! `SeparateLeftToRight` takes a phrase out of a run marked `w:rtl`. WordprocessingML
+//! marks a run and not a stretch of one, so the run is *split*, into as many
+//! pieces as it takes for the phrase to have one of its own. Each piece is a copy of
+//! the run it came from, properties and all, and the phrase's says
+//! `w:rtl w:val="0"`. Written out rather than left off, for the reason `w:bidi` is:
+//! the mark may have come from a style, and leaving it off would bring the
+//! style's back. The text is not changed, only where one run ends and the next
+//! begins, which is how Word itself stores a line of both languages.
+//!
+//! Without the mark the phrase is drawn with the run's *Latin* formatting. What
+//! the run states for complex scripts and not for Latin text is written there
+//! too, or the words would change size beside the Arabic they are in.
+//!
 //! ## Which runs belong to the paragraph being repaired
 //!
 //! A `w:txbxContent` nests whole paragraphs inside a run, and each of them is
@@ -67,10 +87,10 @@ use crate::token::{
     self, child_or_insert, edit_tag, element_range, element_ranges_outside, find_direct_child,
     get_attribute, remove_attribute, set_attribute,
 };
-use mirsam_core::Fix;
 use mirsam_core::error::{Error, Result};
 use mirsam_core::script;
-use mirsam_core::text::{Alignment, Direction};
+use mirsam_core::text::{Alignment, Direction, TextRange};
+use mirsam_core::{ComplexFormat, Fix};
 use quick_xml::events::Event;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -437,6 +457,291 @@ fn for_each_run_property(
     }
 }
 
+/// Every run of the paragraph's own that holds text, with the bytes of the
+/// paragraph's text it holds: the same range [`crate::docx`] reported it under.
+///
+/// A run with another run inside it is not answered, as the reader does not
+/// report one. Its text is still counted, because the offsets after it are.
+fn own_runs(para: &[Event<'static>]) -> Vec<(usize, TextRange)> {
+    let starts = token::element_starts_outside(para, "w:r", NESTED);
+    let mut texts = own_text(para).into_iter().peekable();
+    let mut offset = 0usize;
+    let mut runs = Vec::new();
+    for (i, &at) in starts.iter().enumerate() {
+        let end = element_range(para, at).end;
+        if starts.get(i + 1).is_some_and(|next| *next < end) {
+            continue;
+        }
+        while let Some(text) = texts.next_if(|text| text.start < at) {
+            offset += token::read_content(&para[text]).len();
+        }
+        let start = offset;
+        while let Some(text) = texts.next_if(|text| text.start < end) {
+            offset += token::read_content(&para[text]).len();
+        }
+        if offset > start {
+            runs.push((at, TextRange::new(start, offset - start)));
+        }
+    }
+    runs
+}
+
+/// The properties a run states once for Latin text and once for complex-script
+/// text, the Latin element first.
+const HALVES: [(&str, &str); 3] = [("w:sz", "w:szCs"), ("w:b", "w:bCs"), ("w:i", "w:iCs")];
+
+/// Give the `w:rPr` at `rpr` a `to` that says what its `from` says, where it has
+/// the second and not the first.
+fn copy_if_absent(para: &mut Vec<Event<'static>>, rpr: usize, from: &str, to: &str) {
+    if find_direct_child(para, rpr, to).is_some() {
+        return;
+    }
+    let Some(stated) = find_direct_child(para, rpr, from) else {
+        return;
+    };
+    let value = attribute(para, stated, "w:val");
+    let at = child_or_insert(para, rpr, RPR_ORDER, to);
+    // An on/off element with no value is on, and so is the copy of one.
+    if let Some(value) = value {
+        edit_tag(para, at, |tag| set_attribute(tag, "w:val", &value));
+    }
+}
+
+/// Write an on/off property of a run out in full.
+fn set_on_off(para: &mut Vec<Event<'static>>, rpr: usize, name: &str, on: bool) {
+    let at = child_or_insert(para, rpr, RPR_ORDER, name);
+    let value = if on { "1" } else { "0" };
+    edit_tag(para, at, |tag| set_attribute(tag, "w:val", value));
+}
+
+/// Give each run named in `formats` the complex-script formatting it is missing.
+fn set_complex_format(
+    part: &str,
+    para: &mut Vec<Event<'static>>,
+    formats: &[ComplexFormat],
+) -> Result<()> {
+    let runs = own_runs(para);
+    if let Some(lost) = formats
+        .iter()
+        .find(|format| !runs.iter().any(|(_, range)| *range == format.range()))
+    {
+        return Err(no_such_stretch(part, lost.range()));
+    }
+    // Back to front, because a property created on one run moves every run
+    // after it.
+    for (at, range) in runs.into_iter().rev() {
+        let Some(format) = formats.iter().find(|format| format.range() == range) else {
+            continue;
+        };
+        let rpr = child_or_insert(para, at, R_ORDER, "w:rPr");
+        if let Some(size) = format.size {
+            let at = child_or_insert(para, rpr, RPR_ORDER, "w:szCs");
+            let value = size.half_points().to_string();
+            edit_tag(para, at, |tag| set_attribute(tag, "w:val", &value));
+        }
+        if let Some(bold) = format.bold {
+            set_on_off(para, rpr, "w:bCs", bold);
+        }
+        if let Some(italic) = format.italic {
+            set_on_off(para, rpr, "w:iCs", italic);
+        }
+    }
+
+    // The paragraph mark has properties of its own, and Word draws a list's
+    // number with them. A mark that left out the same half is given what it
+    // states itself, or a heading would grow and its number would not. One that
+    // states nothing is not made to, as everywhere else here.
+    if let Some(ppr) = find_direct_child(para, 0, "w:pPr")
+        && let Some(rpr) = find_direct_child(para, ppr, "w:rPr")
+    {
+        let repaired = [
+            formats.iter().any(|format| format.size.is_some()),
+            formats.iter().any(|format| format.bold.is_some()),
+            formats.iter().any(|format| format.italic.is_some()),
+        ];
+        for ((latin, complex), repaired) in HALVES.into_iter().zip(repaired) {
+            if repaired {
+                copy_if_absent(para, rpr, latin, complex);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Take each stretch in `phrases` out of the right-to-left runs it is in.
+///
+/// The paragraph's text is the same afterwards, so an offset into it still means
+/// what it meant.
+fn separate_left_to_right(
+    part: &str,
+    para: &mut Vec<Event<'static>>,
+    phrases: &[TextRange],
+) -> Result<()> {
+    let runs = own_runs(para);
+    let overlap = |phrase: &TextRange, run: &TextRange| {
+        phrase.offset < run.end() && run.offset < phrase.end()
+    };
+    if let Some(lost) = phrases
+        .iter()
+        .find(|phrase| !runs.iter().any(|(_, run)| overlap(phrase, run)))
+    {
+        return Err(no_such_stretch(part, *lost));
+    }
+    for (at, range) in runs.into_iter().rev() {
+        if phrases.iter().any(|phrase| overlap(phrase, &range)) {
+            let element = element_range(para, at);
+            let pieces = split_run(&para[element.clone()], range.offset, phrases);
+            para.splice(element, pieces);
+        }
+    }
+    Ok(())
+}
+
+fn no_such_stretch(part: &str, range: TextRange) -> Error {
+    Error::Format(format!(
+        "{part}: no run at bytes {}..{} of a paragraph; the document and the report disagree",
+        range.offset,
+        range.end()
+    ))
+}
+
+/// One run as the runs it becomes once the stretches in `phrases` are marked as
+/// left-to-right text and the rest is left as it was.
+///
+/// `offset` is where the run's text starts in the paragraph's. Whatever the run
+/// holds besides text — a break, a tab, a drawing — stays between the characters
+/// it was between.
+fn split_run(run: &[Event<'static>], offset: usize, phrases: &[TextRange]) -> Vec<Event<'static>> {
+    let body = match find_direct_child(run, 0, "w:rPr") {
+        Some(rpr) => element_range(run, rpr).end,
+        None => 1,
+    };
+    let last = run.len() - 1;
+    let (head, tail) = (&run[..body], &run[last..]);
+
+    // Each piece is whether it is a phrase, and what it holds.
+    let mut pieces: Vec<(bool, Vec<Event<'static>>)> = Vec::new();
+    // What came before the first text, which goes with it.
+    let mut leading: Vec<Event<'static>> = Vec::new();
+    let mut offset = offset;
+    let mut at = body;
+    while at < last {
+        let item = match &run[at] {
+            Event::Start(_) | Event::Empty(_) => element_range(run, at),
+            _ => at..at + 1,
+        };
+        at = item.end;
+        let item = &run[item];
+        if token::name_of(&item[0]).as_deref() != Some(W_T) {
+            match pieces.last_mut() {
+                Some((_, held)) => held.extend_from_slice(item),
+                None => leading.extend_from_slice(item),
+            }
+            continue;
+        }
+        for (is_phrase, part) in split_text(item, offset, phrases) {
+            match pieces.last_mut() {
+                Some((same, held)) if *same == is_phrase => held.extend(part),
+                _ => {
+                    let mut held = std::mem::take(&mut leading);
+                    held.extend(part);
+                    pieces.push((is_phrase, held));
+                }
+            }
+        }
+        offset += token::read_content(item).len();
+    }
+    if pieces.is_empty() {
+        return run.to_vec();
+    }
+
+    pieces
+        .into_iter()
+        .flat_map(|(is_phrase, held)| {
+            let mut piece = [head, &held[..], tail].concat();
+            if is_phrase {
+                let rpr = child_or_insert(&mut piece, 0, R_ORDER, "w:rPr");
+                set_on_off(&mut piece, rpr, "w:rtl", false);
+                for (latin, complex) in HALVES {
+                    copy_if_absent(&mut piece, rpr, complex, latin);
+                }
+            }
+            piece
+        })
+        .collect()
+}
+
+/// One `w:t`, cut where a phrase starts or ends, with whether each part is in
+/// one. An element no phrase divides comes back as it was.
+fn split_text(
+    element: &[Event<'static>],
+    offset: usize,
+    phrases: &[TextRange],
+) -> Vec<(bool, Vec<Event<'static>>)> {
+    let text = token::read_content(element);
+    let end = offset + text.len();
+
+    let mut parts = Vec::new();
+    let mut from = offset;
+    loop {
+        let phrase = phrases
+            .iter()
+            .find(|phrase| phrase.offset <= from && from < phrase.end());
+        let to = match phrase {
+            Some(phrase) => phrase.end().min(end),
+            None => phrases
+                .iter()
+                .map(|phrase| phrase.offset)
+                .filter(|start| *start > from)
+                .fold(end, usize::min),
+        };
+        if from == offset && to == end {
+            return vec![(phrase.is_some(), element.to_vec())];
+        }
+
+        let (start, stop) = (from - offset, to - offset);
+        let mut tag = element[0].clone();
+        // The cut usually falls beside a space, and a `w:t` that does not say
+        // its space matters loses it from either end.
+        if let Event::Start(open) = &tag
+            && text[start..stop] != *text[start..stop].trim()
+        {
+            tag = Event::Start(set_attribute(open, "xml:space", "preserve"));
+        }
+        let mut part = vec![tag];
+        part.extend(cut_content(&element[1..element.len() - 1], start..stop));
+        part.push(element[element.len() - 1].clone());
+        parts.push((phrase.is_some(), part));
+
+        from = to;
+        if from >= end {
+            return parts;
+        }
+    }
+}
+
+/// The events that hold the bytes in `range` of some text content.
+///
+/// An event wholly inside is kept as it was written, so a letter stored as a
+/// character reference is still one. Only an event the cut goes through is
+/// written again.
+fn cut_content(content: &[Event<'static>], range: Range<usize>) -> Vec<Event<'static>> {
+    let mut kept = Vec::new();
+    let mut at = 0usize;
+    for event in content {
+        let text = token::read_content(std::slice::from_ref(event));
+        let (start, end) = (at, at + text.len());
+        at = end;
+        if start >= range.start && end <= range.end && start < range.end {
+            kept.push(event.clone());
+        } else if start < range.end && end > range.start {
+            let inside = start.max(range.start) - start..end.min(range.end) - start;
+            kept.push(token::write_text(&text[inside]));
+        }
+    }
+    kept
+}
+
 /// Mark the runs whose text changed as significant-whitespace, where it now
 /// is.
 ///
@@ -471,7 +776,22 @@ fn apply_to_paragraph(
     fixes: &[Fix],
     bullets: &Bullets,
 ) -> Result<()> {
-    // Text first, on the same terms the DrawingML rewriter states: these
+    // Runs before text. Both repairs name their runs by byte offsets into the
+    // text as it was scanned, and neither changes that text, so whatever comes
+    // after still finds the offsets it was given. Formatting before splitting,
+    // because it names whole runs.
+    for fix in fixes {
+        if let Fix::SetComplexFormat(formats) = fix {
+            set_complex_format(part, para, formats)?;
+        }
+    }
+    for fix in fixes {
+        if let Fix::SeparateLeftToRight(phrases) = fix {
+            separate_left_to_right(part, para, phrases)?;
+        }
+    }
+
+    // Then text, on the same terms the DrawingML rewriter states: these
     // replace text events in place, so they neither move nor are moved by the
     // structural edits that follow; deletions come before anything else
     // whatever order the fixes arrived in, because both kinds carry byte
@@ -569,6 +889,9 @@ fn apply_to_paragraph(
                 let num = child_or_insert(para, numpr, NUMPR_ORDER, "w:numId");
                 edit_tag(para, num, |tag| set_attribute(tag, "w:val", num_id));
             }
+
+            // Both done above, before anything could move the text.
+            Fix::SetComplexFormat(_) | Fix::SeparateLeftToRight(_) => {}
 
             Fix::RemoveControls(_) | Fix::RemoveTatweel(_) | Fix::NormalizePresentationForms => {}
         }

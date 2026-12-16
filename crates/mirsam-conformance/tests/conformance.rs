@@ -34,8 +34,8 @@
 //! [ADR 0001]: ../../../docs/adr/0001-hexagonal-architecture.md
 
 use mirsam_core::{
-    Alignment, Bullet, Direction, DocumentReader, Engine, Inset, Resolved, Severity, SpanBidi,
-    TextUnit, UnitKind,
+    Alignment, Bullet, Direction, DocumentReader, Engine, FontSize, Inset, Resolved, Severity,
+    SpanBidi, TextUnit, UnitKind,
 };
 use mirsam_html::HtmlDocument;
 use mirsam_ooxml::{DocxDocument, Package, PptxDocument, XlsxDocument};
@@ -79,6 +79,10 @@ struct Paragraph {
     language: Option<&'static str>,
     latin_font: Option<&'static str>,
     complex_font: Option<&'static str>,
+    /// The size stated for Latin text and the size stated for complex-script
+    /// text, on text that is drawn as complex script.
+    latin_size: Option<FontSize>,
+    complex_size: Option<FontSize>,
     /// A list marker produced by the format's own list feature.
     bullet: bool,
     /// A run within `text` that the document delimits, and what it says about
@@ -176,6 +180,19 @@ impl Paragraph {
         self
     }
 
+    /// State `points` as the size of Latin text.
+    fn latin_size(mut self, points: u32) -> Self {
+        self.latin_size = Some(FontSize::from_half_points(points * 2));
+        self
+    }
+
+    /// State `points` as the size of complex-script text, which is the one the
+    /// Arabic is drawn at.
+    fn complex_size(mut self, points: u32) -> Self {
+        self.complex_size = Some(FontSize::from_half_points(points * 2));
+        self
+    }
+
     /// Empty the complex-script slot a correctly marked paragraph filled.
     fn without_complex_font(mut self) -> Self {
         self.complex_font = None;
@@ -185,6 +202,13 @@ impl Paragraph {
     fn bullet(mut self) -> Self {
         self.bullet = true;
         self
+    }
+
+    /// The text on either side of `run`.
+    fn around(&self, run: Run) -> (&'static str, &'static str) {
+        self.text
+            .split_once(run.text)
+            .unwrap_or_else(|| panic!("the run {:?} is not in {:?}", run.text, self.text))
     }
 }
 
@@ -215,8 +239,13 @@ impl Table {
 
     /// Mark every cell's paragraph correctly, so the only thing left to report
     /// is the table's own column order.
-    fn correct_cells(mut self) -> Self {
-        self.cell = Paragraph::correct_arabic();
+    fn correct_cells(self) -> Self {
+        self.cells_marked(Paragraph::correct_arabic())
+    }
+
+    /// Mark every cell's paragraph the way `cell` is marked, whatever it says.
+    fn cells_marked(mut self, cell: Paragraph) -> Self {
+        self.cell = cell;
         self
     }
 }
@@ -292,27 +321,28 @@ impl Document {
 /// Never a gap in an adapter: the reason is a property of the file format, and
 /// it is carried rather than swallowed so that
 /// [`every_refusal_is_one_the_design_intended`] can hold every one of them
-/// against the list this project decided on.
+/// against the list this project decided on. [`Docx::run`] gives the one
+/// exception, and says that it is one.
 struct Inexpressible(&'static str);
 
-/// The three situations neither OOXML format can state, checked by both.
+/// The situations the OOXML formats refuse for the same reason.
 ///
-/// Written once because the reason is the same one twice: PresentationML and
-/// WordprocessingML both build a paragraph out of runs and both give a run a
-/// direction, and neither has anything to say about isolating one run from its
-/// neighbours, imposing an order on one, insetting a box from a physical edge,
-/// or displaying a container's boxes in any order but the one it stores them
-/// in. Every one of those is a property of the file formats rather than a gap
-/// in an adapter, which is what makes it a refusal rather than a skip.
+/// None of the three can inset a box from a physical edge, or display a
+/// container's boxes in any order but the one it stores them in. Two of them
+/// have nothing to say about the order of one run either; Word has, and answers
+/// for itself. Every one of those is a property of the file formats rather than
+/// a gap in an adapter, which is what makes it a refusal rather than a skip.
 mod ooxml {
     use super::{Document, Inexpressible, Paragraph};
 
+    /// For the two formats whose runs say nothing about order.
     pub fn run(p: &Paragraph) -> Result<(), Inexpressible> {
         if p.run.is_some() {
             return Err(Inexpressible(
-                "OOXML builds a paragraph out of runs but says nothing about how the \
-                 bidirectional algorithm should treat one: there is no isolate, and no \
-                 override. A run is text with properties, not a bidi boundary",
+                "a run in DrawingML or SpreadsheetML is text with properties, not a bidi \
+                 boundary: nothing isolates one or imposes an order on one. DrawingML's \
+                 schema has an a:rtl element, and it is not read, because whether PowerPoint \
+                 applies it has not been established",
             ));
         }
         Ok(())
@@ -339,6 +369,23 @@ mod ooxml {
         }
         Ok(())
     }
+}
+
+/// The one size a run has, for a format that draws every script at it, or the
+/// reason an uneven pair cannot be stated.
+fn one_size(p: &Paragraph) -> Result<Option<FontSize>, Inexpressible> {
+    if p.latin_size == p.complex_size {
+        return Ok(p.latin_size);
+    }
+    Err(Inexpressible(
+        "a run has one font size and it is used for every script; a size for Latin text \
+         only, or two different sizes, cannot be stated",
+    ))
+}
+
+/// A size as a number of points, which is how CSS and Excel write one.
+fn points(size: FontSize) -> f64 {
+    f64::from(size.0) / 100.0
 }
 
 /// A document of some format, written to disk.
@@ -436,6 +483,9 @@ impl Pptx {
         let mut run = String::new();
         if let Some(tag) = p.language {
             run.push_str(&format!(r#" lang="{tag}""#));
+        }
+        if let Some(size) = one_size(p)? {
+            run.push_str(&format!(r#" sz="{}""#, size.0));
         }
         let mut fonts = String::new();
         if let Some(typeface) = p.latin_font {
@@ -634,9 +684,27 @@ impl Docx {
         })
     }
 
-    /// The `w:pPr` and `w:rPr` bodies stating one paragraph's properties.
-    fn formatting(p: &Paragraph) -> Result<(String, String), Inexpressible> {
-        ooxml::run(p)?;
+    /// What Word can say about the order of one run, which is that it is
+    /// right-to-left text.
+    fn run(p: &Paragraph) -> Result<(), Inexpressible> {
+        match p.run.map(|run| run.bidi) {
+            None | Some(SpanBidi::RightToLeft) => Ok(()),
+            Some(SpanBidi::Plain | SpanBidi::Isolated) => Err(Inexpressible(
+                "Word starts a new run wherever the formatting changes, so a run that says \
+                 nothing about its order is not a bidi boundary, and WordprocessingML has no \
+                 element that isolates one",
+            )),
+            // The one refusal in this file that is the adapter's.
+            Some(SpanBidi::Imposed(_)) => Err(Inexpressible(
+                "w:bdo imposes an order on the runs inside it, and the Word reader does not \
+                 read it yet",
+            )),
+        }
+    }
+
+    /// The `w:pPr` body stating one paragraph's properties.
+    fn formatting(p: &Paragraph) -> Result<String, Inexpressible> {
+        Self::run(p)?;
         ooxml::inset(p)?;
         let mut paragraph = String::new();
         if let Some(direction) = p.direction {
@@ -652,6 +720,12 @@ impl Docx {
             paragraph.push_str(&format!(r#"<w:jc w:val="{}"/>"#, Self::jc(alignment)?));
         }
 
+        Ok(paragraph)
+    }
+
+    /// The `w:rPr` body of one run, `right_to_left` being whether the run is
+    /// marked as right-to-left text.
+    fn run_formatting(p: &Paragraph, right_to_left: bool) -> String {
         let mut run = String::new();
         let mut fonts = String::new();
         if let Some(typeface) = p.latin_font {
@@ -663,19 +737,43 @@ impl Docx {
         if !fonts.is_empty() {
             run.push_str(&format!("<w:rFonts{fonts}/>"));
         }
+        for (element, size) in [("w:sz", p.latin_size), ("w:szCs", p.complex_size)] {
+            if let Some(size) = size {
+                run.push_str(&format!(r#"<{element} w:val="{}"/>"#, size.half_points()));
+            }
+        }
+        if right_to_left {
+            run.push_str("<w:rtl/>");
+        }
         if let Some(tag) = p.language {
             run.push_str(&format!(r#"<w:lang w:bidi="{tag}"/>"#));
         }
-
-        Ok((paragraph, run))
+        run
     }
 
     fn paragraph(p: &Paragraph) -> Result<String, Inexpressible> {
-        let (paragraph, run) = Self::formatting(p)?;
-        Ok(format!(
-            "<w:p><w:pPr>{paragraph}</w:pPr><w:r><w:rPr>{run}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-            escape(p.text)
-        ))
+        let properties = Self::formatting(p)?;
+        // The mark is also what has a run drawn as complex script, so text that
+        // states a size carries it whether or not the case is about order.
+        let sized = p.latin_size.is_some() || p.complex_size.is_some();
+        let stretches = match p.run {
+            Some(run) => {
+                let (before, after) = p.around(run);
+                vec![(before, false), (run.text, true), (after, false)]
+            }
+            None => vec![(p.text, sized)],
+        };
+        let runs: String = stretches
+            .into_iter()
+            .map(|(text, marked)| {
+                format!(
+                    "<w:r><w:rPr>{}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                    Self::run_formatting(p, marked),
+                    escape(text)
+                )
+            })
+            .collect();
+        Ok(format!("<w:p><w:pPr>{properties}</w:pPr>{runs}</w:p>"))
     }
 
     fn table(t: &Table) -> Result<String, Inexpressible> {
@@ -854,6 +952,9 @@ impl Html {
         if let Some(family) = Self::font_family(p)? {
             style.push_str(&format!("font-family:{family};"));
         }
+        if let Some(size) = one_size(p)? {
+            style.push_str(&format!("font-size:{}pt;", points(size)));
+        }
         if let Some(inset) = p.inset {
             // The property CSS spells the edge with, which is the whole of what
             // this situation is about: the physical pair does not follow the
@@ -872,7 +973,7 @@ impl Html {
             attributes.push_str(&format!(r#" style="{style}""#));
         }
 
-        Ok(format!("<{tag}{attributes}>{}</{tag}>", Self::content(p)))
+        Ok(format!("<{tag}{attributes}>{}</{tag}>", Self::content(p)?))
     }
 
     /// A paragraph's text, with the run it delimits wrapped in the element that
@@ -881,13 +982,11 @@ impl Html {
     /// `<span>` says nothing, which is the un-isolated case; `<bdi>` isolates;
     /// `<bdo>` imposes an order. All three are markup a browser reads out of
     /// its own stylesheet, so none of them needs CSS here.
-    fn content(p: &Paragraph) -> String {
+    fn content(p: &Paragraph) -> Result<String, Inexpressible> {
         let Some(run) = p.run else {
-            return escape(p.text);
+            return Ok(escape(p.text));
         };
-        let Some(at) = p.text.find(run.text) else {
-            panic!("the run {:?} is not in {:?}", run.text, p.text);
-        };
+        let (before, after) = p.around(run);
         let (open, close) = match run.bidi {
             SpanBidi::Plain => ("<span>".to_string(), "</span>"),
             SpanBidi::Isolated => ("<bdi>".to_string(), "</bdi>"),
@@ -902,13 +1001,19 @@ impl Html {
                 ),
                 "</bdo>",
             ),
+            SpanBidi::RightToLeft => {
+                return Err(Inexpressible(
+                    "CSS can embed, isolate or override a run, and none of the three lays out \
+                     its spaces and punctuation right to left while leaving its letters alone",
+                ));
+            }
         };
-        format!(
+        Ok(format!(
             "{}{open}{}{close}{}",
-            escape(&p.text[..at]),
+            escape(before),
             escape(run.text),
-            escape(&p.text[at + run.text.len()..])
-        )
+            escape(after)
+        ))
     }
 
     /// A container whose boxes are displayed backwards without its direction
@@ -1085,13 +1190,18 @@ impl Styles {
 
     /// The `@s` a cell stating `p`'s formatting carries.
     fn record_for(&mut self, p: &Paragraph) -> Result<usize, Inexpressible> {
-        let font = match Xlsx::font(p)? {
-            Some(typeface) => {
-                self.fonts
-                    .push(format!(r#"<font><name val="{typeface}"/></font>"#));
-                self.fonts.len() - 1
-            }
-            None => 0,
+        let mut stated = String::new();
+        if let Some(size) = one_size(p)? {
+            stated.push_str(&format!(r#"<sz val="{}"/>"#, points(size)));
+        }
+        if let Some(typeface) = Xlsx::font(p)? {
+            stated.push_str(&format!(r#"<name val="{typeface}"/>"#));
+        }
+        let font = if stated.is_empty() {
+            0
+        } else {
+            self.fonts.push(format!("<font>{stated}</font>"));
+            self.fonts.len() - 1
         };
         let mut alignment = String::new();
         if let Some(value) = p.alignment {
@@ -1688,6 +1798,17 @@ fn agree_among(doc: &Document) -> Vec<&'static str> {
     expected
 }
 
+/// What `doc` is reported for by the one format that can state it.
+fn only(format: &str, doc: &Document) -> Vec<&'static str> {
+    let readings = read(doc);
+    assert_eq!(
+        readings.iter().map(|r| r.format).collect::<Vec<_>>(),
+        [format],
+        "the one format with a vocabulary for this"
+    );
+    readings[0].rules()
+}
+
 // ------------------------------------------------------------- the port's own
 
 #[test]
@@ -2181,21 +2302,15 @@ fn typed_tatweel_padding_a_heading_is_reported_in_every_format() {
 /// the adapter's: a run that is a bidi boundary, an inset from a named edge and
 /// a layout reversed without a direction are three things OOXML has no
 /// vocabulary for, and `every_refusal_is_one_the_design_intended` holds those
-/// refusals to the committed list. What these cases add is the other half —
+/// refusals to the committed list. The exception is an imposed order in Word,
+/// which [`Docx::run`] answers for. What these cases add is the other half —
 /// that the format which *can* state each one reports it, and reports the
 /// silence beside it.
 mod runs_insets_and_reversal {
     use super::*;
 
-    /// Every format that can state the situation, and what it reported.
     fn only_html(doc: &Document) -> Vec<&'static str> {
-        let readings = read(doc);
-        assert_eq!(
-            readings.iter().map(|r| r.format).collect::<Vec<_>>(),
-            ["html"],
-            "the one format with a vocabulary for this"
-        );
-        readings.into_iter().next().expect("one reading").rules()
+        only("html", doc)
     }
 
     #[test]
@@ -2274,6 +2389,80 @@ mod runs_insets_and_reversal {
     }
 }
 
+/// The situations ADR 0012 added.
+///
+/// The first two are Word's alone: it formats a run once for Latin text and once
+/// for complex scripts, and marks a run as right-to-left text, and no other
+/// format here does either. The third is any format's that can state an end edge.
+mod runs_formatted_twice_and_cells_beside_arabic {
+    use super::*;
+
+    const PHRASE: &str = "توفر منصة Cloud Portal إدارة موحدة";
+
+    #[test]
+    fn a_left_to_right_phrase_marked_right_to_left_is_reported() {
+        let marked = Paragraph::correct_arabic().saying(PHRASE);
+        let whole = Document::one(marked.clone().run(PHRASE, SpanBidi::RightToLeft));
+        assert_eq!(only("docx", &whole), ["run-direction"]);
+
+        // The same mark on the Arabic beside the phrase, which is what it is
+        // for.
+        let arabic = Document::one(marked.run("توفر منصة ", SpanBidi::RightToLeft));
+        assert!(only("docx", &arabic).is_empty());
+    }
+
+    #[test]
+    fn a_size_the_text_is_not_drawn_at_is_reported_and_one_it_is_drawn_at_is_not() {
+        let sized = Paragraph::correct_arabic().latin_size(16);
+        assert_eq!(
+            only("docx", &Document::one(sized.clone())),
+            ["complex-format-missing"]
+        );
+        // Both halves stated and different is somebody's choice.
+        assert!(only("docx", &Document::one(sized.clone().complex_size(18))).is_empty());
+        // The same size for every script is something every format can say.
+        assert!(agree_on(&Document::one(sized.complex_size(16))).is_empty());
+    }
+
+    #[test]
+    fn a_cell_with_no_arabic_is_reported_with_the_arabic_it_is_lined_up_with() {
+        let at = |edge| {
+            Document::default().with_table(
+                Table::of(&["المؤشر", "30%", ""])
+                    .direction(Direction::Rtl)
+                    .cells_marked(Paragraph::correct_arabic().alignment(edge)),
+            )
+        };
+        let readings = read(&at(Alignment::End));
+        assert_eq!(
+            readings.iter().map(|r| r.format).collect::<Vec<_>>(),
+            ["docx", "html"],
+            "the two formats that can state an end edge"
+        );
+        for reading in &readings {
+            let report = Engine::with_default_rules().audit(&reading.units);
+            let found: Vec<_> = report
+                .diagnostics
+                .iter()
+                .map(|d| (d.rule.0, d.severity, d.evidence.logical.as_deref()))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    ("alignment-end", Severity::Warning, Some("المؤشر")),
+                    ("alignment-end", Severity::Warning, Some("30%")),
+                    // Nothing in it to show, and nothing on the wrong side yet.
+                    ("alignment-end", Severity::Note, None),
+                ],
+                "{}",
+                reading.format
+            );
+        }
+
+        assert!(agree_among(&at(Alignment::Start)).is_empty());
+    }
+}
+
 #[test]
 fn arabic_justified_by_its_font_is_reported_by_nobody() {
     // The other half of §4.4's acceptance, and the reason the rule needed a
@@ -2343,6 +2532,8 @@ fn every_refusal_is_one_the_design_intended() {
     let distributed = Document::one(Paragraph::of(ARABIC).alignment(Alignment::Distributed));
     let one_slot_filled = Document::one(Paragraph::of(ARABIC).latin_font("Calibri"));
     let delimited_run = Document::one(Paragraph::of(MIXED).run("Q4", SpanBidi::Plain));
+    let marked_run = Document::one(Paragraph::of(MIXED).run("Q4", SpanBidi::RightToLeft));
+    let one_half_sized = Document::one(Paragraph::of(ARABIC).latin_size(16));
     let physical_inset = Document::one(Paragraph::of(ARABIC).inset(Inset::Left));
     let logical_inset = Document::one(Paragraph::of(ARABIC).inset(Inset::Start));
     let boxes_reversed = Document::default().with_reversed(Reversed {
@@ -2391,8 +2582,20 @@ fn every_refusal_is_one_the_design_intended() {
     assert_eq!(
         refusing(&delimited_run),
         ["pptx", "docx", "xlsx"],
-        "a run that is a bidi boundary is the web's alone: OOXML's runs carry \
-         properties and say nothing about isolation or override"
+        "a run that says nothing about its order is a bidi boundary on the web alone: \
+         OOXML starts one wherever the formatting changes"
+    );
+    assert_eq!(
+        refusing(&marked_run),
+        ["pptx", "html", "xlsx"],
+        "a run marked as right-to-left text is Word's alone: w:rtl decides its spaces and \
+         punctuation and leaves its letters as they are, which CSS has no value for"
+    );
+    assert_eq!(
+        refusing(&one_half_sized),
+        ["pptx", "html", "xlsx"],
+        "a size for Latin text only is Word's alone: the other three have one size and \
+         use it for every script"
     );
     for inset in [&physical_inset, &logical_inset] {
         assert_eq!(
@@ -2427,6 +2630,7 @@ fn every_refusal_is_one_the_design_intended() {
         Document::one(Paragraph::correct_arabic()),
         Document::one(Paragraph::of(ARABIC).alignment(Alignment::Center)),
         Document::one(Paragraph::of(ARABIC).alignment(Alignment::Justify)),
+        Document::one(Paragraph::of(ARABIC).latin_size(16).complex_size(16)),
         Document::default().with_table(Table::of(&["المؤشر", "الربع"])),
         Document::one(Paragraph::of(ARABIC)).under(Chain::stating(Direction::Rtl)),
     ] {

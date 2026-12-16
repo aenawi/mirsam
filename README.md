@@ -126,7 +126,9 @@ inherit the left edge, or that are aligned to their *end* edge, which is the
 same one (opt-in, because the edge a paragraph starts on is a design decision).
 Without the flag the first is reported as a note, which never blocks, and the
 second as a warning. A paragraph that is centred or starts on the right is not
-reported and not touched. `--lang` changes the tag written from `ar-AE`;
+reported and not touched. In a Word table, a cell holding only a number, or
+nothing, moves with the Arabic it was lined up with. `--lang` changes the tag
+written from `ar-AE`;
 `--force` replaces an existing output. Repairing a repaired file is a no-op
 that reproduces it byte for byte.
 
@@ -135,6 +137,13 @@ Alignment there is measured from the direction, so a document that says both
 "right to left" and "right" reads as correct in the file and is laid out down
 the *left* side of the page. `alignment-end` is the finding, and `--align` is
 the repair. See [ADR 0011](docs/adr/0011-the-end-edge-of-right-to-left-text-is-the-left-one.md).
+
+Word also formats every run twice, once for Latin text and once for Arabic, and a
+document can easily state only the first. `complex-format-missing` finds a heading
+whose 16-point bold never reaches its Arabic. `run-direction` finds English words
+marked as right-to-left text, which can come out in the wrong order. Both are
+repaired without a flag, because the document already says what it wants. See
+[ADR 0012](docs/adr/0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md).
 
 ### Checking the fonts
 
@@ -192,9 +201,11 @@ are using. A formula's cached result is not judged and is named in the report,
 for the reason a stylesheet on a server is.
 
 DOCX is the third: `mirsam repair report.docx fixed.docx` writes `w:bidi`,
-`w:jc`, the complex-script language and font slots, a table's `w:bidiVisual`
-and a real list in place of a typed bullet — each in the schema position Word
-requires. Two repairs are refused rather than approximated, and both refusals
+`w:jc`, the complex-script language and font slots, the size, bold and italic
+that a run gave only to its Latin text, a table's `w:bidiVisual` and a real list
+in place of a typed bullet — each in the schema position Word requires. It also
+splits a run where English words were marked as right-to-left text. Two repairs
+are refused rather than approximated, and both refusals
 are the format's: Word has no way to state a *physical* edge, and a typed
 bullet can only join a list the document already defines. The PDF adapter is
 specified and scheduled; see [`docs/ROADMAP.md`](docs/ROADMAP.md). The tool

@@ -7,8 +7,11 @@
 //! change would be PLAN §3.5's answer, not this file's.
 
 use mirsam_core::DocumentReader;
-use mirsam_core::text::TextUnit;
-use mirsam_core::{Alignment, Bullet, Direction, Engine, Resolved, Severity, UnitKind};
+use mirsam_core::text::{Origin, Span, SpanBidi, TextUnit};
+use mirsam_core::{
+    Alignment, Bullet, ComplexRun, Direction, Engine, FontSize, Paired, Resolved, Severity,
+    UnitKind,
+};
 use mirsam_ooxml::DocxDocument;
 use mirsam_ooxml::docx::scan_xml;
 use std::fs::{self, File};
@@ -330,6 +333,162 @@ fn a_native_list_is_not_a_typed_bullet() {
     assert_eq!(scan_one("", ARABIC).props.bullet, Bullet::None);
 }
 
+// ---------------------------------------------------------------------- runs
+
+/// The unit of a document whose single paragraph holds the given runs, each a
+/// `w:rPr` body and its text.
+fn scan_runs(runs: &[(&str, &str)]) -> TextUnit {
+    let runs: String = runs
+        .iter()
+        .map(|(r_pr, text)| {
+            format!("<w:r><w:rPr>{r_pr}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
+        })
+        .collect();
+    let xml = document(&format!("<w:p><w:pPr><w:bidi/></w:pPr>{runs}</w:p>"));
+    scan_xml(PART, &xml)
+        .expect("the part did not parse")
+        .remove(0)
+}
+
+#[test]
+fn a_run_marked_right_to_left_is_a_span_and_one_that_is_not_is_nothing() {
+    let (before, phrase, after) = ("توفر منصة ", "Cloud Portal", " إدارة موحدة");
+    let unit = scan_runs(&[
+        ("<w:rtl/>", before),
+        ("", phrase),
+        (r#"<w:rtl w:val="0"/>"#, "."),
+        (r#"<w:rtl w:val="true"/>"#, after),
+    ]);
+    let span = |offset, text: &str| {
+        Span::new(
+            offset,
+            text.len(),
+            SpanBidi::RightToLeft,
+            Origin::new(PART, "r/rPr@rtl"),
+        )
+    };
+    let last = before.len() + phrase.len() + 1;
+    assert_eq!(unit.spans, [span(0, before), span(last, after)]);
+    assert_eq!(unit.spans[1].text(&unit.text), Some(after));
+}
+
+#[test]
+fn both_halves_of_a_runs_formatting_are_read_each_from_its_own_elements() {
+    let unit = scan_runs(&[(
+        concat!(
+            r#"<w:b/><w:bCs w:val="0"/><w:i w:val="0"/><w:iCs/>"#,
+            r#"<w:sz w:val="32"/><w:szCs w:val="28"/><w:rtl/>"#,
+        ),
+        ARABIC,
+    )]);
+    let points = |points: u32| FontSize::from_half_points(points * 2);
+    assert_eq!(
+        unit.complex_runs,
+        [ComplexRun {
+            offset: 0,
+            len: ARABIC.len(),
+            size: Paired {
+                latin: Some(points(16)),
+                complex: Resolved::Explicit(points(14)),
+            },
+            bold: Paired {
+                latin: Some(true),
+                complex: Resolved::Explicit(false),
+            },
+            italic: Paired {
+                latin: Some(false),
+                complex: Resolved::Explicit(true),
+            },
+        }]
+    );
+}
+
+#[test]
+fn a_size_is_read_in_half_points_or_in_points_and_anything_else_is_not_read() {
+    for (value, expected) in [
+        ("21", Some(FontSize(1050))),
+        ("10.5pt", Some(FontSize(1050))),
+        ("1in", None),
+        ("large", None),
+        ("-4", None),
+    ] {
+        let unit = scan_runs(&[(&format!(r#"<w:sz w:val="{value}"/><w:rtl/>"#), ARABIC)]);
+        assert_eq!(unit.complex_runs[0].size.latin, expected, "{value}");
+    }
+}
+
+#[test]
+fn the_mark_decides_which_half_is_used_and_the_letters_do_not() {
+    // Arabic in a run with no mark is drawn with the Latin half, so nothing it
+    // states there is lost. `w:cs` picks the other half and says nothing about
+    // order.
+    let sized = r#"<w:sz w:val="32"/>"#;
+    let plain = scan_runs(&[(sized, ARABIC)]);
+    assert!(plain.complex_runs.is_empty());
+    assert!(plain.spans.is_empty());
+
+    let complex = scan_runs(&[(&format!("{sized}<w:cs/>"), ARABIC)]);
+    assert_eq!(complex.complex_runs.len(), 1);
+    assert!(complex.spans.is_empty());
+}
+
+#[test]
+fn what_the_paragraph_mark_or_a_tracked_change_says_is_not_the_runs() {
+    let xml = document(&format!(
+        concat!(
+            r#"<w:p><w:pPr><w:rPr><w:b/><w:sz w:val="48"/><w:rtl w:val="0"/></w:rPr></w:pPr>"#,
+            r#"<w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:rtl/>"#,
+            r#"<w:rPrChange w:id="1" w:author="a" w:date="2026-01-01T00:00:00Z"><w:rPr>"#,
+            r#"<w:b/><w:sz w:val="20"/><w:rtl w:val="0"/></w:rPr></w:rPrChange></w:rPr>"#,
+            r#"<w:t>{}</w:t></w:r></w:p>"#,
+        ),
+        ARABIC
+    ));
+    let units = scan_xml(PART, &xml).unwrap();
+    let size = FontSize::from_half_points(32);
+    assert_eq!(
+        units[0].complex_runs,
+        [ComplexRun {
+            offset: 0,
+            len: ARABIC.len(),
+            size: Paired {
+                latin: Some(size),
+                complex: Resolved::Explicit(size),
+            },
+            ..Default::default()
+        }]
+    );
+}
+
+#[test]
+fn a_run_holding_other_runs_is_not_described() {
+    // A ruby annotation: two runs inside a third, one of them a pronunciation
+    // set in small type above the other. The outer run's text is both of
+    // theirs, and what it states is true of neither.
+    let xml = document(concat!(
+        r#"<w:p><w:r><w:rPr><w:sz w:val="32"/><w:rtl/></w:rPr><w:ruby>"#,
+        r#"<w:rt><w:r><w:t>كِتاب</w:t></w:r></w:rt>"#,
+        r#"<w:rubyBase><w:r><w:rPr><w:rtl/></w:rPr><w:t>كتاب</w:t></w:r></w:rubyBase>"#,
+        r#"</w:ruby></w:r></w:p>"#,
+    ));
+    let units = scan_xml(PART, &xml).unwrap();
+    assert_eq!(units[0].text, "كِتابكتاب");
+    assert_eq!(units[0].spans.len(), 1);
+    assert_eq!(units[0].spans[0].text(&units[0].text), Some("كتاب"));
+}
+
+#[test]
+fn a_text_box_anchored_in_a_run_leaves_the_run_its_own_text() {
+    let xml = document(concat!(
+        "<w:p><w:r><w:rPr><w:rtl/></w:rPr><w:t>خارجي</w:t>",
+        "<w:txbxContent><w:p><w:r><w:t>داخلي</w:t></w:r></w:p></w:txbxContent>",
+        "</w:r></w:p>",
+    ));
+    let units = scan_xml(PART, &xml).unwrap();
+    assert!(units[0].spans.is_empty(), "{units:#?}");
+    assert_eq!(units[1].spans[0].text("خارجي"), Some("خارجي"));
+}
+
 // ----------------------------------------------------------------- structure
 
 #[test]
@@ -520,6 +679,82 @@ fn a_nested_table_is_its_own_container_and_the_outer_one_lays_it_out_too() {
         inner_cell.location.container.as_deref(),
         Some("table 2 row 1 cell 1")
     );
+}
+
+/// A one-row table, each cell holding paragraphs of the given texts, all of
+/// them right to left and aligned by `jc`.
+fn aligned_table(jc: &str, cells: &[&[&str]]) -> String {
+    let p_pr = format!(r#"<w:pPr><w:bidi/><w:jc w:val="{jc}"/></w:pPr>"#);
+    let cells: String = cells
+        .iter()
+        .map(|texts| {
+            let paragraphs: String = texts.iter().map(|t| paragraph(&p_pr, t)).collect();
+            format!("<w:tc>{paragraphs}</w:tc>")
+        })
+        .collect();
+    format!("<w:tbl><w:tblPr><w:bidiVisual/></w:tblPr><w:tr>{cells}</w:tr></w:tbl>")
+}
+
+/// The text, the cell and the table edge of every paragraph in a part.
+fn cells_of(xml: &str) -> Vec<(String, Option<String>, Option<Alignment>)> {
+    scan_xml(PART, xml)
+        .expect("the part did not parse")
+        .into_iter()
+        .filter(|u| u.kind == UnitKind::Paragraph)
+        .map(|u| (u.text, u.location.container, u.table_edge))
+        .collect()
+}
+
+#[test]
+fn the_cells_of_a_table_are_told_the_edge_its_arabic_stands_at() {
+    let cell = |text: &str, at: &str, edge| (text.to_string(), Some(at.to_string()), edge);
+    let (start, end) = (Some(Alignment::Start), Some(Alignment::End));
+
+    // A table inside a cell is lined up on its own terms, and the paragraph
+    // after both is in neither.
+    let inner = aligned_table("start", &[&["القيمة"], &["30%"]]);
+    let outer = aligned_table("right", &[&["المؤشر"], &["9"]]);
+    let outer = outer.replacen("<w:tc>", &format!("<w:tc>{inner}"), 1);
+    let body = paragraph(r#"<w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr>"#, ARABIC);
+    assert_eq!(
+        cells_of(&document(&format!("{outer}{body}"))),
+        [
+            cell("القيمة", "table 2 row 1 cell 1", start),
+            cell("30%", "table 2 row 1 cell 2", start),
+            cell("المؤشر", "table 1 row 1 cell 1", end),
+            cell("9", "table 1 row 1 cell 2", end),
+            (ARABIC.to_string(), None, None),
+        ]
+    );
+}
+
+#[test]
+fn a_cell_with_no_text_is_a_unit_where_something_aligns_it() {
+    let xml = document(&aligned_table(
+        "right",
+        &[&["المؤشر"], &[""], &["30%", ""], &["", " "]],
+    ));
+    let found: Vec<_> = cells_of(&xml)
+        .into_iter()
+        .map(|(text, cell, _)| (text, cell.expect("a cell")))
+        .collect();
+    let cell = |text: &str, n: usize| (text.to_string(), format!("table 1 row 1 cell {n}"));
+    assert_eq!(
+        found,
+        [
+            cell("المؤشر", 1),
+            cell("", 2),
+            // The empty paragraph under the number is spacing, and not a place
+            // left for somebody to type.
+            cell("30%", 3),
+            cell("", 4),
+            cell(" ", 4),
+        ]
+    );
+
+    // Nothing aligns the empty cell here, so there is nothing to say about it.
+    let xml = document(&table("", &["المؤشر", ""]));
+    assert_eq!(cells_of(&xml).len(), 1);
 }
 
 #[test]

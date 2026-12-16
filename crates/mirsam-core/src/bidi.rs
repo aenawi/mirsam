@@ -6,8 +6,8 @@
 //! only when the two differ. Plenty of Arabic paragraphs render identically
 //! either way; those deserve a hygiene note, not a delivery blocker.
 
-use crate::text::Direction;
-use unicode_bidi::{BidiInfo, Level};
+use crate::text::{Direction, TextRange};
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
 fn level(direction: Direction) -> Level {
     match direction {
@@ -125,6 +125,171 @@ pub fn isolating_changes_order(text: &str, base: Direction, offset: usize, len: 
         .is_some_and(|isolated| isolated.visual != resolve(text, base).visual)
 }
 
+/// U+200F RIGHT-TO-LEFT MARK, standing in for a character whose direction the
+/// document forced right to left.
+///
+/// Put only into the string [`resolve_marked`] hands the algorithm, one for one
+/// with the characters it replaces, and never into the order that comes back.
+const FORCED: char = '\u{200F}';
+
+/// Whether a right-to-left mark on a run decides the direction of `c`.
+///
+/// The set is the standard's. `w:rtl` "acts as a right-to-left override" for
+/// neutral characters and for the weak ones "except European Number, European
+/// Number Terminator, Common Number Separator, Arabic Number" ([ISO 29500-1]
+/// §17.3.2.30). That leaves the spaces, the punctuation with no direction of
+/// its own, and the plus and minus signs. Letters keep theirs.
+///
+/// Combining marks are left out because they follow the letter they sit on, and
+/// a tab because it returns to the paragraph's direction whatever is around it.
+///
+/// [ISO 29500-1]: https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.righttolefttext?view=openxml-3.0.1
+fn follows_the_mark(c: char) -> bool {
+    matches!(bidi_class(c), BidiClass::WS | BidiClass::ON | BidiClass::ES)
+}
+
+/// How `text` resolves under `base` where the stretches in `marked` are marked
+/// as right-to-left text ([`SpanBidi::RightToLeft`]).
+///
+/// The algorithm as [`resolve`] runs it, over a string in which every character
+/// the mark decides is a strong right-to-left one. With nothing marked the two
+/// agree.
+///
+/// [`SpanBidi::RightToLeft`]: crate::text::SpanBidi::RightToLeft
+pub fn resolve_marked(text: &str, base: Direction, marked: &[TextRange]) -> Order {
+    // Space at the end of a line goes back to the paragraph's direction
+    // whatever it was given (rule L1), so a mark decides nothing about it.
+    let end = text.trim_end().len();
+    let stand_in: String = text
+        .char_indices()
+        .map(|(at, c)| {
+            if at < end && follows_the_mark(c) && is_marked(marked, at) {
+                FORCED
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let info = BidiInfo::new(&stand_in, Some(level(base)));
+    let visual = match info.paragraphs.first() {
+        Some(para) => {
+            let stored: Vec<char> = text.chars().collect();
+            let count = stand_in[para.range.clone()].chars().count();
+            let levels = info.reordered_levels_per_char(para, para.range.clone());
+            BidiInfo::reorder_visual(&levels[..count])
+                .into_iter()
+                .map(|at| stored[at])
+                .collect()
+        }
+        None => String::new(),
+    };
+    Order { base, visual }
+}
+
+fn is_marked(marked: &[TextRange], at: usize) -> bool {
+    marked
+        .iter()
+        .any(|range| range.offset <= at && at < range.end())
+}
+
+/// The left-to-right phrases that a right-to-left mark breaks up: the parts of
+/// them that lie inside `marked`, in document order.
+///
+/// A phrase is what the algorithm itself lays out left to right as one piece
+/// under `base`, so it holds its own spaces, its punctuation and a number at the
+/// end: `Draft / Edit / Print`, `Q4 2026`. The mark takes those characters away
+/// from it, and the words on either side are then laid out as separate pieces.
+///
+/// Only a phrase the mark gets into is answered: a single word has nothing
+/// inside it to take away. And only one whose *letters* are marked, not just the
+/// characters around them. Marked numbers are ordinary Arabic. `30-40` is how a
+/// range is written, and somebody who types `Q4`, goes back to an Arabic
+/// keyboard and types the year has marked the space and the digits by typing
+/// them.
+pub fn phrases_broken_by_marking(
+    text: &str,
+    base: Direction,
+    marked: &[TextRange],
+) -> Vec<TextRange> {
+    let info = BidiInfo::new(text, Some(level(base)));
+    let Some(para) = info.paragraphs.first() else {
+        return Vec::new();
+    };
+
+    let mut phrases = Vec::new();
+    let mut start = para.range.start;
+    while start < para.range.end {
+        let level = info.levels[start];
+        let end = info.levels[start..para.range.end]
+            .iter()
+            .position(|other| *other != level)
+            .map_or(para.range.end, |len| start + len);
+        if level.is_ltr() {
+            phrases.extend(broken_parts(text, start, end, marked));
+        }
+        start = end;
+    }
+    phrases
+}
+
+/// The parts of one left-to-right stretch that a mark covers, if it covers
+/// anything that was holding the stretch together.
+fn broken_parts(text: &str, start: usize, end: usize, marked: &[TextRange]) -> Vec<TextRange> {
+    let stretch = &text[start..end];
+    let start = start + (stretch.len() - stretch.trim_start_matches(follows_the_mark).len());
+    let phrase = stretch.trim_matches(follows_the_mark);
+    let end = start + phrase.len();
+
+    let is_broken = phrase
+        .char_indices()
+        .any(|(at, c)| follows_the_mark(c) && is_marked(marked, start + at));
+    if !is_broken {
+        return Vec::new();
+    }
+
+    let mut parts: Vec<TextRange> = Vec::new();
+    for range in marked {
+        let (from, to) = (range.offset.max(start), range.end().min(end));
+        if from >= to {
+            continue;
+        }
+        // Two runs side by side are one part of the phrase.
+        match parts.last_mut() {
+            Some(last) if last.end() == from => last.len = to - last.offset,
+            _ => parts.push(TextRange::new(from, to - from)),
+        }
+    }
+    let has_a_word = parts
+        .iter()
+        .filter_map(|part| part.text(text))
+        .flat_map(str::chars)
+        .any(|c| c.is_alphabetic() && bidi_class(c) == BidiClass::L);
+    if has_a_word { parts } else { Vec::new() }
+}
+
+/// `ranges` with every byte in `taken` removed, which is what is still marked
+/// once those stretches are taken out of it.
+pub fn without(ranges: &[TextRange], taken: &[TextRange]) -> Vec<TextRange> {
+    let mut left = Vec::new();
+    for range in ranges {
+        let mut from = range.offset;
+        for cut in taken {
+            if cut.end() <= from || cut.offset >= range.end() {
+                continue;
+            }
+            if cut.offset > from {
+                left.push(TextRange::new(from, cut.offset - from));
+            }
+            from = cut.end();
+        }
+        if from < range.end() {
+            left.push(TextRange::new(from, range.end() - from));
+        }
+    }
+    left
+}
+
 /// The direction the *bulk* of `text` is written in.
 ///
 /// Distinct from [`auto_direction`], which follows UAX#9's first-strong rule.
@@ -221,6 +386,195 @@ mod tests {
             word,
             "الأداء".len()
         ));
+    }
+
+    /// The stretch of `text` that `part` covers.
+    fn stretch(text: &str, part: &str) -> TextRange {
+        TextRange::new(text.find(part).expect("it is in there"), part.len())
+    }
+
+    fn whole(text: &str) -> [TextRange; 1] {
+        [TextRange::new(0, text.len())]
+    }
+
+    /// The phrases a mark over the whole of `text` breaks up.
+    fn broken(text: &str, base: Direction) -> Vec<&str> {
+        phrases_broken_by_marking(text, base, &whole(text))
+            .into_iter()
+            .map(|range| range.text(text).expect("a stretch of this text"))
+            .collect()
+    }
+
+    #[test]
+    fn with_nothing_marked_the_order_is_the_algorithms_own() {
+        for text in [
+            MIXED,
+            PLAIN,
+            "",
+            " ",
+            "hello world",
+            "منصة Cloud Portal للتشغيل (v2.1) 30-40% ",
+            "GPS يعتمد عليه النظام",
+            "a\u{0301}b مُرَكَّب 12/5 - 7",
+        ] {
+            for base in [Direction::Rtl, Direction::Ltr] {
+                assert_eq!(
+                    resolve_marked(text, base, &[]),
+                    resolve(text, base),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn marking_left_to_right_words_puts_them_in_the_other_order() {
+        // The standard's own example of the property: text stored as "first
+        // second" and marked right to left is displayed "second first". The
+        // letters of each word are left as they were, which is what separates
+        // this from an override.
+        let text = "first second";
+        let marked = resolve_marked(text, Direction::Rtl, &whole(text));
+        assert_eq!(marked.visual, "second first");
+        assert_eq!(resolve(text, Direction::Rtl).visual, "first second");
+        assert_eq!(imposed(text, Direction::Rtl), "dnoces tsrif");
+    }
+
+    #[test]
+    fn marking_arabic_changes_nothing() {
+        // What the mark is for, and why most Word documents carry it on every
+        // Arabic run: the spaces between Arabic words already run right to left.
+        for text in [PLAIN, "ارتفع الأداء، ثم انخفض.", "الفصل الأول: (مقدمة)"]
+        {
+            assert_eq!(
+                resolve_marked(text, Direction::Rtl, &whole(text)),
+                resolve(text, Direction::Rtl),
+                "{text:?}"
+            );
+            assert!(broken(text, Direction::Rtl).is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_phrase_is_what_the_algorithm_keeps_together_and_the_mark_does_not() {
+        for (text, phrases) in [
+            ("توفر منصة Cloud Portal إدارة موحدة", vec!["Cloud Portal"]),
+            (
+                "أنماط Draft / Edit / Print وضوابط Project Guidelines.",
+                vec!["Draft / Edit / Print", "Project Guidelines"],
+            ),
+            // A number after a Latin word belongs to it; one after Arabic does
+            // not.
+            ("في Q4 2026 فقط", vec!["Q4 2026"]),
+            ("في 2026 Cloud Portal", vec!["Cloud Portal"]),
+            // The hyphen and the ampersand are the mark's to turn round too.
+            ("جائحة COVID-19 وقسم R&D", vec!["COVID-19", "R&D"]),
+            // Brackets that belong to the Arabic stay with it.
+            ("البوابة (Cloud Portal) هنا", vec!["Cloud Portal"]),
+        ] {
+            assert_eq!(broken(text, Direction::Rtl), phrases, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn text_the_mark_does_not_get_into_is_not_a_broken_phrase() {
+        for text in [
+            // One word has nothing inside it to take away, and neither has one
+            // with full stops or a slash in it: the standard leaves those out
+            // of what the mark decides.
+            "مؤشرات KPIs الرئيسية",
+            "الموقع www.example.com هنا",
+            "القناة A/B هنا",
+            // No word at all. This is how a range is written in Arabic, and
+            // the mark is what makes it read that way.
+            "من 30-40 عميلاً",
+            "+971 4 123 4567",
+            "30%",
+            "",
+        ] {
+            assert!(broken(text, Direction::Rtl).is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_marked_part_of_a_phrase_is_answered() {
+        let text = "توفر منصة Cloud Portal إدارة";
+        // Marked up to the end of the first word: the space is outside it.
+        let word = [stretch(text, "توفر منصة Cloud")];
+        assert!(phrases_broken_by_marking(text, Direction::Rtl, &word).is_empty());
+        // With the space inside, the phrase is broken and only this much of it
+        // can be taken out of the mark.
+        let space = [stretch(text, "توفر منصة Cloud ")];
+        assert_eq!(
+            phrases_broken_by_marking(text, Direction::Rtl, &space),
+            [stretch(text, "Cloud ")]
+        );
+        // Two runs side by side are one mark.
+        let split = [
+            stretch(text, "توفر منصة Cloud "),
+            stretch(text, "Portal إدارة"),
+        ];
+        assert_eq!(
+            phrases_broken_by_marking(text, Direction::Rtl, &split),
+            [stretch(text, "Cloud Portal")]
+        );
+    }
+
+    #[test]
+    fn a_mark_on_what_stands_between_the_words_is_how_it_was_typed() {
+        // A Latin word typed on one keyboard, and the space and the year after
+        // it on the other. Word marks what came from the Arabic one, and the
+        // writer has been looking at the result.
+        let text = "في Q4 2026 فقط";
+        let typed = [stretch(text, "في "), stretch(text, " 2026 فقط")];
+        assert!(phrases_broken_by_marking(text, Direction::Rtl, &typed).is_empty());
+
+        let text = "يشمل Word Excel معًا";
+        let typed = [
+            stretch(text, "يشمل "),
+            TextRange::new(text.find(" Excel").expect("it is in there"), 1),
+            stretch(text, " معًا"),
+        ];
+        assert!(phrases_broken_by_marking(text, Direction::Rtl, &typed).is_empty());
+    }
+
+    #[test]
+    fn taking_the_phrase_out_of_the_mark_puts_the_words_back() {
+        let text = "توفر منصة Cloud Portal إدارة موحدة";
+        let marked = whole(text);
+        let phrases = phrases_broken_by_marking(text, Direction::Rtl, &marked);
+        let left = without(&marked, &phrases);
+        assert_eq!(
+            left,
+            [stretch(text, "توفر منصة "), stretch(text, " إدارة موحدة")]
+        );
+        assert_ne!(
+            resolve_marked(text, Direction::Rtl, &marked),
+            resolve(text, Direction::Rtl)
+        );
+        assert_eq!(
+            resolve_marked(text, Direction::Rtl, &left),
+            resolve(text, Direction::Rtl)
+        );
+        assert!(phrases_broken_by_marking(text, Direction::Rtl, &left).is_empty());
+    }
+
+    #[test]
+    fn a_stretch_can_be_taken_from_anywhere_in_a_range() {
+        let ranges = [TextRange::new(0, 10), TextRange::new(20, 10)];
+        for (taken, left) in [
+            (vec![], vec![(0, 10), (20, 10)]),
+            (vec![(0, 10)], vec![(20, 10)]),
+            (vec![(0, 3)], vec![(3, 7), (20, 10)]),
+            (vec![(7, 3)], vec![(0, 7), (20, 10)]),
+            (vec![(2, 2), (6, 2)], vec![(0, 2), (4, 2), (8, 2), (20, 10)]),
+            (vec![(5, 20)], vec![(0, 5), (25, 5)]),
+        ] {
+            let range = |(offset, len)| TextRange::new(offset, len);
+            let taken: Vec<_> = taken.into_iter().map(range).collect();
+            let left: Vec<_> = left.into_iter().map(range).collect();
+            assert_eq!(without(&ranges, &taken), left, "{taken:?}");
+        }
     }
 
     #[test]

@@ -58,18 +58,19 @@ pub mod ports;
 pub mod rules;
 pub mod script;
 pub mod shape;
+pub mod table;
 pub mod tatweel;
 pub mod text;
 
 pub use coverage::{Coverage, MissingChar};
 pub use diagnostic::{Diagnostic, Evidence, Report, RuleId, Severity};
 pub use error::{Error, Result};
-pub use fix::{Fix, Repair};
+pub use fix::{ComplexFormat, Fix, Repair};
 pub use joining::JoiningForm;
 pub use ports::{DocumentReader, DocumentWriter, FontFile, FontSource};
 pub use rules::{Engine, RepairOptions, Rule};
 pub use shape::{Font, ShapedLetter, Shaping};
 pub use text::{
-    Alignment, Bullet, Direction, Inset, Location, Origin, Properties, Resolved, Span, SpanBidi,
-    TextUnit, UnitId, UnitKind,
+    Alignment, Bullet, ComplexRun, Direction, FontSize, Inset, Location, Origin, Paired,
+    Properties, Resolved, Span, SpanBidi, TextRange, TextUnit, UnitId, UnitKind,
 };

@@ -47,10 +47,33 @@ pub(super) fn judged_direction(unit: &TextUnit) -> Direction {
 /// `Resolved::effective` here, where [`judged_direction`] refuses it. Who wrote
 /// the direction does not matter to this question; which one the paragraph gets
 /// does, and one nobody stated is left to right.
+///
+/// Never true of text with no Arabic in it, because nothing corrects its
+/// direction.
 fn moves_when_direction_is_corrected(unit: &TextUnit) -> bool {
     let runs = unit.props.direction.effective().copied();
-    unit.props.alignment.effective() == Some(&Alignment::End)
+    script::has_arabic(&unit.text)
+        && unit.props.alignment.effective() == Some(&Alignment::End)
         && runs.unwrap_or(Direction::Ltr) != bidi::dominant_direction(&unit.text)
+}
+
+/// Whether this is a table cell with no Arabic in it that stands at its end edge
+/// together with all the Arabic in its table.
+///
+/// A cell holding `30%` does not say which side it belongs on, and on its own it
+/// is nobody's finding: numbers down the left of a right-to-left table are a
+/// design, and the Arabic beside them sits on the right. Here the Arabic is on
+/// the left too. It is reported for that and moved for it, and a cell left
+/// where it was would end up opposite the heading it was lined up with. The
+/// repair would have split what the author had put together (ADR 0012).
+///
+/// The cell has to run right to left as well. One that runs left to right has
+/// its end edge on the right, which is where the Arabic is going.
+fn stands_with_the_arabic(unit: &TextUnit) -> bool {
+    !script::has_arabic(&unit.text)
+        && unit.table_edge == Some(Alignment::End)
+        && unit.props.alignment.effective() == Some(&Alignment::End)
+        && unit.props.direction.effective() == Some(&Direction::Rtl)
 }
 
 /// How a finding names a reading direction, and which side of the page the end
@@ -325,9 +348,48 @@ impl Rule for AlignmentIncoherent {
 /// with an Arabic name in it, declared right to left, is on the left until its
 /// direction is corrected. One that already runs left to right is right-aligned
 /// English, which is a design and none of this tool's business.
+///
+/// Text with no Arabic in it is reported in one place, a table cell that stands
+/// at the end edge with all the Arabic in its table
+/// ([`stands_with_the_arabic`]). A cell with no text at all, lined up the same
+/// way, is a note: no text is on the wrong side yet, and whatever goes into the
+/// cell will be.
 pub struct AlignmentEnd {
     /// Whether the caller asked for alignment repairs.
     pub align: bool,
+}
+
+impl AlignmentEnd {
+    /// The finding on a table cell with no Arabic in it, if it has one.
+    fn beside_the_arabic(&self, unit: &TextUnit) -> Option<Diagnostic> {
+        if !stands_with_the_arabic(unit) {
+            return None;
+        }
+        let empty = unit.text.trim().is_empty();
+        let (severity, message) = if empty {
+            (
+                Severity::Note,
+                "a cell with no text in it is aligned to its end edge, as all the Arabic in its \
+                 table is; that is the left one, and it is where anything put in the cell will \
+                 start",
+            )
+        } else {
+            (
+                Severity::Warning,
+                "a cell with no Arabic in it is aligned to its end edge, as all the Arabic in \
+                 its table is; that is the left one, and the cell belongs on the side the \
+                 Arabic starts from",
+            )
+        };
+        Some(
+            Diagnostic::new(self.id(), severity, &unit.id, &unit.location, message)
+                .with_evidence(Evidence {
+                    logical: (!empty).then(|| unit.text.clone()),
+                    ..Default::default()
+                })
+                .fixable(),
+        )
+    }
 }
 
 impl Rule for AlignmentEnd {
@@ -342,10 +404,11 @@ impl Rule for AlignmentEnd {
     fn check(&self, unit: &TextUnit) -> Vec<Diagnostic> {
         // Only an end edge the author *wrote*. An inherited one is
         // `alignment-unset`'s, at note severity, as an inherited left is.
-        if !script::has_arabic(&unit.text)
-            || unit.props.alignment != Resolved::Explicit(Alignment::End)
-        {
+        if unit.props.alignment != Resolved::Explicit(Alignment::End) {
             return Vec::new();
+        }
+        if !script::has_arabic(&unit.text) {
+            return self.beside_the_arabic(unit).into_iter().collect();
         }
         let reads = bidi::dominant_direction(&unit.text);
         let (reading, end) = end_edge(reads);
@@ -485,6 +548,9 @@ impl Rule for InsetPhysical {
 /// retires ADR 0006's cost note that `--align` pushes such a title to the
 /// right edge.
 ///
+/// A table cell with no Arabic in it is reported where `alignment-end` reports
+/// one, when the end edge it stands at came from a style instead of the cell.
+///
 /// A note either way: it never blocks, and it is repaired only when the caller
 /// asks with `RepairOptions::align`. The one exception is `alignment-end`'s: an
 /// inherited end edge on a paragraph whose direction is about to be corrected is
@@ -506,19 +572,26 @@ impl Rule for AlignmentUnset {
     fn check(&self, unit: &TextUnit) -> Vec<Diagnostic> {
         // An alignment the author wrote is `alignment-incoherent`'s business,
         // or `alignment-end`'s.
-        if !script::has_arabic(&unit.text) || unit.props.alignment.is_explicit() {
+        let beside_the_arabic = stands_with_the_arabic(unit);
+        if unit.props.alignment.is_explicit()
+            || !(script::has_arabic(&unit.text) || beside_the_arabic)
+        {
             return Vec::new();
         }
         // Left-to-right text only in `alignment-end`'s second case: an end edge
         // that its direction repair is about to put on the other side.
         let reads = bidi::dominant_direction(&unit.text);
-        if reads != Direction::Rtl && !moves_when_direction_is_corrected(unit) {
+        if reads != Direction::Rtl && !moves_when_direction_is_corrected(unit) && !beside_the_arabic
+        {
             return Vec::new();
         }
         // `Left` and `End` contradict right-to-left text, being the same edge
         // of it; centre, justify, `Right` and `Start` all read correctly.
         let message = match unit.props.alignment.effective() {
             Some(inherited) if inherited.is_rtl_coherent() => return Vec::new(),
+            Some(_) if beside_the_arabic => "no alignment of its own, and no Arabic in it; like \
+                 all the Arabic in its table it inherits the end edge, which is the left one"
+                .to_string(),
             Some(Alignment::End) => {
                 let (reading, end) = end_edge(reads);
                 format!(
@@ -535,7 +608,7 @@ impl Rule for AlignmentUnset {
         let diagnostic =
             Diagnostic::new(self.id(), Severity::Note, &unit.id, &unit.location, message)
                 .with_evidence(Evidence {
-                    logical: Some(unit.text.clone()),
+                    logical: (!unit.text.trim().is_empty()).then(|| unit.text.clone()),
                     inherited_from: unit.props.alignment.origin().map(Origin::to_string),
                     ..Default::default()
                 });
@@ -1517,6 +1590,134 @@ mod alignment_end_tests {
             Resolved::Explicit(Alignment::End),
         );
         assert!(AlignmentEnd { align: true }.check(&u).is_empty(), "{u:#?}");
+    }
+
+    /// A cell of a table whose Arabic is all laid out at `edge`.
+    fn cell(
+        text: &str,
+        direction: Resolved<Direction>,
+        alignment: Resolved<Alignment>,
+        edge: Option<Alignment>,
+    ) -> TextUnit {
+        unit(text, direction, alignment).with_table_edge(edge)
+    }
+
+    /// Cells a right-to-left table holds beside its Arabic.
+    const NO_ARABIC: [&str; 4] = ["30%", "/ 100", "—", "Net Margin"];
+
+    #[test]
+    fn a_cell_with_no_arabic_is_reported_where_it_stands_with_the_arabic() {
+        for text in NO_ARABIC {
+            for direction in already_rtl() {
+                let u = cell(
+                    text,
+                    direction,
+                    Resolved::Explicit(Alignment::End),
+                    Some(Alignment::End),
+                );
+                let found = AlignmentEnd { align: false }.check(&u);
+                assert_eq!(found.len(), 1, "{u:#?}");
+                assert_eq!(found[0].severity, Severity::Warning);
+                assert!(found[0].fixable);
+                assert_eq!(found[0].evidence.logical.as_deref(), Some(text));
+                // Moved with the Arabic and on the same terms: only when the
+                // caller asks.
+                assert!(unasked(&u).is_empty(), "{u:#?}");
+                assert_eq!(
+                    AlignmentEnd { align: true }.fix(&u),
+                    Some(Fix::SetAlignment(Alignment::Start))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cell_with_no_text_lined_up_the_same_way_is_a_note() {
+        for text in ["", " "] {
+            let u = cell(
+                text,
+                Resolved::Explicit(Direction::Rtl),
+                Resolved::Explicit(Alignment::End),
+                Some(Alignment::End),
+            );
+            let found = AlignmentEnd { align: true }.check(&u);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert_eq!(found[0].severity, Severity::Note);
+            assert!(found[0].fixable);
+            assert_eq!(found[0].evidence.logical, None, "there is nothing to show");
+        }
+    }
+
+    #[test]
+    fn a_cell_with_no_arabic_is_left_alone_everywhere_else() {
+        let rtl = || Resolved::Explicit(Direction::Rtl);
+        let end = || Resolved::Explicit(Alignment::End);
+        for text in NO_ARABIC.into_iter().chain([""]) {
+            for u in [
+                // The Arabic is on the right, or split, or there is none: the
+                // numbers are on the left because somebody wanted them there.
+                cell(text, rtl(), end(), Some(Alignment::Start)),
+                cell(text, rtl(), end(), None),
+                // Already where the Arabic is going.
+                cell(
+                    text,
+                    Resolved::Explicit(Direction::Ltr),
+                    end(),
+                    Some(Alignment::End),
+                ),
+                cell(text, Resolved::Unset, end(), Some(Alignment::End)),
+                // A hard left says left and means it, and the others favour
+                // neither edge or the right one.
+                cell(
+                    text,
+                    rtl(),
+                    Resolved::Explicit(Alignment::Left),
+                    Some(Alignment::End),
+                ),
+                cell(
+                    text,
+                    rtl(),
+                    Resolved::Explicit(Alignment::Center),
+                    Some(Alignment::End),
+                ),
+                cell(
+                    text,
+                    rtl(),
+                    Resolved::Explicit(Alignment::Start),
+                    Some(Alignment::End),
+                ),
+                cell(text, rtl(), Resolved::Unset, Some(Alignment::End)),
+            ] {
+                let engine = Engine::with_options(&RepairOptions {
+                    align: true,
+                    ..Default::default()
+                });
+                let found = engine.audit(std::slice::from_ref(&u)).diagnostics;
+                assert!(found.is_empty(), "{u:#?}\n{found:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cell_that_inherits_the_edge_is_a_note_naming_the_style() {
+        for text in NO_ARABIC.into_iter().chain([""]) {
+            let u = cell(
+                text,
+                Resolved::Explicit(Direction::Rtl),
+                inherited(Alignment::End),
+                Some(Alignment::End),
+            );
+            assert!(AlignmentEnd { align: true }.check(&u).is_empty());
+            let found = AlignmentUnset { align: true }.check(&u);
+            assert_eq!(found.len(), 1, "{u:#?}");
+            assert_eq!(found[0].severity, Severity::Note);
+            assert!(found[0].evidence.inherited_from.is_some(), "{found:#?}");
+            assert_eq!(
+                AlignmentUnset { align: true }.fix(&u),
+                Some(Fix::SetAlignment(Alignment::Start))
+            );
+            assert!(unasked(&u).is_empty(), "{u:#?}");
+        }
     }
 
     #[test]

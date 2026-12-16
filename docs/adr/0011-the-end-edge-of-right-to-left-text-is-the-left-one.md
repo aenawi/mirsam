@@ -85,4 +85,8 @@ writing it.
   belongs on is a design decision, and the corpus's correct deck puts its own on
   the left.
 
+  **Amended, 2026-12-16, by [ADR 0012](0012-a-runs-mark-and-a-cells-table-say-what-its-text-does-not.md).**
+  Where all the Arabic in the table stands at the end edge with it, the cell is
+  reported, and `--align` moves it with the Arabic.
+
 [MS-OE376]: https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/26ecf09a-0f0b-4574-9907-ebd1ddf3015f

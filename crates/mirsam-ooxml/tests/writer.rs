@@ -219,10 +219,10 @@ fn a_failed_round_stages_nothing() {
 }
 
 #[test]
-fn the_writer_expresses_every_fix_variant() {
+fn the_writer_expresses_every_fix_but_the_two_to_a_run() {
     // Listed exhaustively rather than iterated, so adding a variant the
     // adapter cannot express fails here before it fails in a user's deck.
-    let doc = PptxDocument::open(fixture("torture.pptx")).unwrap();
+    let mut doc = PptxDocument::open(fixture("torture.pptx")).unwrap();
     for fix in [
         Fix::SetDirection(Direction::Rtl),
         Fix::SetAlignment(mirsam_core::text::Alignment::Start),
@@ -234,6 +234,18 @@ fn the_writer_expresses_every_fix_variant() {
         Fix::NormalizePresentationForms,
     ] {
         assert!(doc.supports(&fix), "{fix}");
+    }
+
+    // One size and one weight for every script, and no direction read from a
+    // run: no finding on a deck asks for either of these. A plan that names one
+    // anyway is refused rather than dropped.
+    for fix in [
+        Fix::SetComplexFormat(Vec::new()),
+        Fix::SeparateLeftToRight(Vec::new()),
+    ] {
+        assert!(!doc.supports(&fix), "{fix}");
+        let repair = Repair::new(&unit("ppt/slides/slide1.xml", 1), fix);
+        assert!(doc.apply(&[repair]).is_err());
     }
 }
 

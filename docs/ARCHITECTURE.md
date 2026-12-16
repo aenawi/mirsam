@@ -157,7 +157,10 @@ loop, and it should stay that way until something forces otherwise.
 crates/
   mirsam-core/     domain — Unicode, bidi, rules, ports. No I/O whatsoever.
     text.rs        TextUnit (paragraph or container), Properties, Resolved<T>
-    bidi.rs        UAX#9 resolution, dominant vs auto direction
+    bidi.rs        UAX#9 resolution, dominant vs auto direction, and the order
+                   a run marked as right-to-left text resolves to
+    table.rs       the edge the Arabic in one table shares, which is what a
+                   cell holding 30% is judged by
     script.rs      Arabic script detection, presentation forms
     controls.rs    explicit bidi controls (never ZWJ/ZWNJ)
     joining.rs     Joining_Type and the contextual form each letter is
@@ -214,7 +217,8 @@ crates/
                    write a Start down
     style.rs       Word's own chain, which is not a walk between parts:
                    docDefaults, the styles a paragraph and its runs name, and
-                   the w:basedOn above each — all in one word/styles.xml.
+                   the w:basedOn above each — all in one word/styles.xml. Also
+                   which of a run's two sets of formatting it is drawn with.
                    Resolved the same way inherit.rs resolves PowerPoint's,
                    and sharing its theme reader, because a fontScheme is
                    DrawingML wherever it is stored
