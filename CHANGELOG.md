@@ -738,6 +738,20 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Fixed
 
+- **Arabic was taken for English for the length of a name in it.** Which way a
+  text reads was judged by counting its letters, so the heading
+  `الربط مع Salesforce وHubSpot` was an error for being right to left. A line of
+  code with a long Arabic label was one for being left to right, and an Arabic
+  table of identifiers for its column order. `repair` then turned each of them
+  round. Words are counted now, code is known by its shape and indentation, and
+  acronyms, currencies and units do not count against Arabic.
+
+  Where the words still do not settle it, as in `Microsoft Teams للاجتماعات`, a
+  direction somebody declared stands and is not reported. With none declared, the
+  finding is a `direction-unset` warning that says so. `mirsam explain` says it
+  too, as `direction_settled` in JSON. `bidi::dominant_direction` is gone from
+  `mirsam-core`, and `reading::of_text` replaces it. Reasoning, costs and limits
+  are in [ADR 0013](docs/adr/0013-a-text-reads-the-way-its-words-do-or-is-left-open.md).
 - **`repair` could delete letters from an Excel cell.** `&`, `<`, `>` and any
   letter stored as a number were left out of a cell's text as it was read, and the
   writer counted them. In a cell with one of those ahead of a bidi control or a

@@ -96,6 +96,19 @@ SUBHEADING = "المؤشرات الرئيسية للأداء"
 # One Arabic sentence with a product name in it, in the pieces Word keeps it in.
 BEFORE, PRODUCT, AFTER = "توفر منصة ", "Cloud Portal", " إدارة موحدة للفروع."
 
+# Arabic with more English letters in it than Arabic ones, a line that could be
+# either language's, and a line of code with a longer label than itself.
+LONG_NAME = "الربط مع Salesforce وHubSpot"
+EITHER = "Microsoft Teams للاجتماعات"
+CODE = "    A->>B: طلب المصادقة من الخادم"
+
+# Mostly English by the word, in an Arabic table.
+TOOL_CELLS = [
+    ["Tool", "الاستخدام"],
+    ["Microsoft Teams", "الاجتماعات"],
+    ["SharePoint", "المستندات"],
+]
+
 HEADER = "شركة المثال — تقرير داخلي"
 
 
@@ -429,6 +442,10 @@ def defective_body():
             # nothing on their own, and are reported for standing with it.
             table(FORM_CELLS, style="RtlTable", cell_bidi=True, cell_jc="right",
                   cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
+            # A line of code set right to left with the text around it. Its
+            # label is most of it, and it is code all the same.
+            paragraph(CODE, bidi=True, jc="start", lang="ar-SA",
+                      complex_font="Dubai"),
         ]
     )
 
@@ -477,6 +494,17 @@ def correct_body():
                             complex_font="Dubai"),
             table(FORM_CELLS, style="RtlTable", cell_bidi=True, cell_jc="start",
                   cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
+            # Judged by its words and not its letters: a name is one word,
+            # however long it is.
+            paragraph(LONG_NAME, bidi=True, jc="start", lang="ar-SA",
+                      complex_font="Dubai"),
+            # What its words leave open, the direction it was given settles.
+            paragraph(EITHER, bidi=True, jc="start", lang="ar-SA",
+                      complex_font="Dubai"),
+            table(TOOL_CELLS, style="RtlTable", cell_bidi=True, cell_jc="start",
+                  cell_run={"lang": "ar-SA", "complex_font": "Dubai"}),
+            paragraph(CODE, bidi=False, jc="start", lang="ar-SA",
+                      complex_font="Dubai"),
         ]
     )
 

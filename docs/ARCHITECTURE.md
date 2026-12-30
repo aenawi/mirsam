@@ -83,8 +83,8 @@ the text.** Arabic under an `rtl="1"` master is the layout doing its job and is
 never reported — the case the three-state model exists to protect. Arabic under
 an English template's untouched `rtl="0"` is the absence of a decision wearing
 the same clothes as one, and is reported exactly as an absent value is. The
-condition is narrow and mechanical: does the inherited value match
-`bidi::dominant_direction`, the same comparison the rules already make on
+condition is narrow and mechanical: does the inherited value match the direction
+`reading::of_unit` gives, the same comparison the rules already make on
 `Explicit`.
 
 `Origin` is what makes such a finding arguable. It names the part and property
@@ -102,8 +102,12 @@ correct direction, and fires only when the two visual orders differ.
 
 The consequences are worth stating plainly:
 
-- **No false positives by construction.** If the rendering is identical, there
-  is nothing to report, whatever the attributes say.
+- **An error has something to show.** If the rendering is identical, there is no
+  error, whatever the attributes say.
+- **The renderings do not say which of the two is right.** `reading.rs` judges
+  that from the words. Where they do not settle it, a direction somebody declared
+  is never called wrong
+  ([ADR 0013](adr/0013-a-text-reads-the-way-its-words-do-or-is-left-open.md)).
 - **Findings carry evidence.** A reviewer can check the claim without opening
   PowerPoint, because the diagnostic contains both resolved orders.
 - **Severity becomes meaningful.** Text that renders correctly today only by
@@ -157,8 +161,10 @@ loop, and it should stay that way until something forces otherwise.
 crates/
   mirsam-core/     domain — Unicode, bidi, rules, ports. No I/O whatsoever.
     text.rs        TextUnit (paragraph or container), Properties, Resolved<T>
-    bidi.rs        UAX#9 resolution, dominant vs auto direction, and the order
-                   a run marked as right-to-left text resolves to
+    bidi.rs        UAX#9 resolution, the direction a renderer detects, and the
+                   order a run marked as right-to-left text resolves to
+    reading.rs     which way a text reads, judged from its words, and whether
+                   they settle it
     table.rs       the edge the Arabic in one table shares, which is what a
                    cell holding 30% is judged by
     script.rs      Arabic script detection, presentation forms

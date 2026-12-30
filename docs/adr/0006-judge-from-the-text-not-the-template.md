@@ -37,6 +37,11 @@ answers below are theirs.
    is never consulted for this, because no deck can be assumed to come from
    any particular template.
 
+   **Amended, 2026-12-30, by [ADR 0013](0013-a-text-reads-the-way-its-words-do-or-is-left-open.md).**
+   Words are counted and not letters, which a long product name in an Arabic
+   heading outnumbers. Where the words do not settle it, a direction somebody
+   gave the text stands. `bidi::dominant_direction` is gone.
+
 2. **Right-to-left text with no alignment of its own is a note, repaired on
    request.** `alignment-unset` fires on `Unset` — never on `Inherited`, so
    invariant 2 stands — at severity *note*, which never blocks, `--strict`

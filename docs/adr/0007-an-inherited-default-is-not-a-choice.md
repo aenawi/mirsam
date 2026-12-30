@@ -67,6 +67,10 @@ anyone chose it.**
    text is a default nobody aimed at the text, and the tool reports it exactly
    as it reports an absent one.
 
+   **Amended, 2026-12-30, by [ADR 0013](0013-a-text-reads-the-way-its-words-do-or-is-left-open.md).**
+   The text can leave its own direction open. An inherited right-to-left settles
+   it then, because nothing ships with one. An inherited left-to-right does not.
+
    Invariant 2 is restated accordingly, in `AGENTS.md` and in `PLAN.md`'s
    standing rule 2: *a rule that fires on formatting the author chose is a
    bug; `Inherited` is evidence of a choice only where it agrees with the

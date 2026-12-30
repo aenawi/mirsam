@@ -4,8 +4,15 @@ use super::Rule;
 use crate::bidi;
 use crate::diagnostic::{Diagnostic, Evidence, RuleId, Severity};
 use crate::fix::Fix;
+use crate::reading::{self, Reading};
 use crate::script;
 use crate::text::{Alignment, Direction, Origin, Resolved, TextUnit, UnitKind};
+
+/// The direction `unit` should run in, for the rules that do not ask how sure
+/// that is.
+fn reads(unit: &TextUnit) -> Direction {
+    reading::of_unit(unit).direction
+}
 
 /// The direction these rules judge: the one written on the paragraph, the one
 /// it inherits where that agrees with the text, or — failing both — UAX#9's
@@ -27,9 +34,7 @@ use crate::text::{Alignment, Direction, Origin, Resolved, TextUnit, UnitKind};
 pub(super) fn judged_direction(unit: &TextUnit) -> Direction {
     match unit.props.direction {
         Resolved::Explicit(direction) => direction,
-        Resolved::Inherited(direction, _) if direction == bidi::dominant_direction(&unit.text) => {
-            direction
-        }
+        Resolved::Inherited(direction, _) if direction == reads(unit) => direction,
         _ => bidi::auto_direction(&unit.text),
     }
 }
@@ -54,7 +59,7 @@ fn moves_when_direction_is_corrected(unit: &TextUnit) -> bool {
     let runs = unit.props.direction.effective().copied();
     script::has_arabic(&unit.text)
         && unit.props.alignment.effective() == Some(&Alignment::End)
-        && runs.unwrap_or(Direction::Ltr) != bidi::dominant_direction(&unit.text)
+        && runs.unwrap_or(Direction::Ltr) != reads(unit)
 }
 
 /// Whether this is a table cell with no Arabic in it that stands at its end edge
@@ -99,8 +104,10 @@ fn inherited<T>(value: T) -> Resolved<T> {
 ///
 /// Two tiers. When the two directions resolve to different visual orders the
 /// finding is an error, proven by the two renderings in its evidence; this
-/// is the flagship rule, and it has no false positives by construction. When
-/// the orders happen to coincide — pure Arabic reorders identically under
+/// is the flagship rule. The renderings prove that the direction matters, and
+/// not which of the two is right. That is judged from the words, so text whose
+/// words leave it open is never reported here ([`crate::reading`], ADR 0013).
+/// When the orders happen to coincide — pure Arabic reorders identically under
 /// either base — an *explicit* contrary direction is still reported, as a
 /// warning: the paragraph direction decides which edge is the start and
 /// where edge punctuation lands, and no alignment repair can be lowered
@@ -122,7 +129,10 @@ impl Rule for DirectionMismatch {
         if !script::has_arabic(&unit.text) {
             return Vec::new();
         }
-        let expected = bidi::dominant_direction(&unit.text);
+        let Reading {
+            direction: expected,
+            settled,
+        } = reading::of_unit(unit);
         let actual = judged_direction(unit);
         let evidence = || Evidence {
             logical: Some(unit.text.clone()),
@@ -137,7 +147,7 @@ impl Rule for DirectionMismatch {
             inherited_from: None,
         };
 
-        if bidi::order_differs(&unit.text, actual, expected) {
+        if settled && bidi::order_differs(&unit.text, actual, expected) {
             return vec![
                 Diagnostic::new(
                     self.id(),
@@ -178,7 +188,7 @@ impl Rule for DirectionMismatch {
     }
 
     fn fix(&self, unit: &TextUnit) -> Option<Fix> {
-        Some(Fix::SetDirection(bidi::dominant_direction(&unit.text)))
+        Some(Fix::SetDirection(reads(unit)))
     }
 }
 
@@ -187,7 +197,7 @@ impl Rule for DirectionMismatch {
 /// Two cases, one finding. The paragraph declares nothing and nothing above it
 /// does either, so the renderer auto-detects — fragile rather than broken, and
 /// a warning. Or the chain does supply a direction, but one that *contradicts*
-/// the letters: an English template's untouched `rtl="0"` under Arabic, which
+/// the text: an English template's untouched `rtl="0"` under Arabic, which
 /// is the absence of a decision wearing the same clothes as one. Inheritance
 /// resolves the value; it does not establish that anyone chose it
 /// (ADR 0007 §1), so that case is the same warning, and its evidence names the
@@ -195,6 +205,10 @@ impl Rule for DirectionMismatch {
 ///
 /// An inherited direction that *agrees* with the text is the layout doing its
 /// job, and is silent. That is the milestone's acceptance (ADR 0007 §4).
+///
+/// Text whose words leave its direction open is reported here too where nothing
+/// declares one, and only here: whatever a reader gets, it cannot be proven
+/// wrong. The repair writes the likelier direction (ADR 0013).
 pub struct DirectionUnset;
 
 impl Rule for DirectionUnset {
@@ -212,7 +226,10 @@ impl Rule for DirectionUnset {
         if !script::has_arabic(&unit.text) || unit.props.direction.is_explicit() {
             return Vec::new();
         }
-        let expected = bidi::dominant_direction(&unit.text);
+        let Reading {
+            direction: expected,
+            settled,
+        } = reading::of_unit(unit);
         // An inherited value consistent with the text is a choice; nothing to
         // report, and the whole point of resolving the chain.
         if unit.props.direction.effective() == Some(&expected) {
@@ -221,7 +238,7 @@ impl Rule for DirectionUnset {
         // Already reported, with both renderings as evidence, by
         // DirectionMismatch: with nothing written here, and nothing inherited
         // that agrees, it judges the auto-detected direction (ADR 0007 §3).
-        if bidi::order_differs(&unit.text, judged_direction(unit), expected) {
+        if settled && bidi::order_differs(&unit.text, judged_direction(unit), expected) {
             return Vec::new();
         }
 
@@ -231,16 +248,32 @@ impl Rule for DirectionUnset {
         ) {
             (Some(inherited), Some(origin)) => (
                 format!(
-                    "no base direction of its own; inherits {inherited}, but this reads as {expected}"
+                    "no base direction of its own; inherits {inherited}, but this {} {expected}",
+                    if settled {
+                        "reads as"
+                    } else {
+                        "is likelier to read as"
+                    }
                 ),
                 Evidence {
                     inherited_from: Some(origin.to_string()),
                     ..Default::default()
                 },
             ),
-            _ => (
+            _ if settled => (
                 "no base direction declared; correct today only by auto-detection".to_string(),
                 Evidence::default(),
+            ),
+            // Somebody has to read this one to know, so it comes with the text.
+            _ => (
+                format!(
+                    "no base direction declared, and the words do not settle which way this \
+                     reads; {expected} is likelier, and a repair writes that"
+                ),
+                Evidence {
+                    logical: Some(unit.text.clone()),
+                    ..Default::default()
+                },
             ),
         };
 
@@ -261,7 +294,7 @@ impl Rule for DirectionUnset {
         // On the paragraph the finding names, never on the master that
         // supplied the contradicting value: setting `rtl="1"` there would
         // change every paragraph in the deck (ADR 0007 §6).
-        Some(Fix::SetDirection(bidi::dominant_direction(&unit.text)))
+        Some(Fix::SetDirection(reads(unit)))
     }
 }
 
@@ -288,7 +321,7 @@ impl Rule for AlignmentIncoherent {
         if !script::has_arabic(&unit.text) {
             return Vec::new();
         }
-        if bidi::dominant_direction(&unit.text) != Direction::Rtl {
+        if reads(unit) != Direction::Rtl {
             return Vec::new();
         }
         // Only a left alignment the author *wrote* is this finding. An
@@ -410,7 +443,7 @@ impl Rule for AlignmentEnd {
         if !script::has_arabic(&unit.text) {
             return self.beside_the_arabic(unit).into_iter().collect();
         }
-        let reads = bidi::dominant_direction(&unit.text);
+        let reads = reads(unit);
         let (reading, end) = end_edge(reads);
 
         // Which edge the text is on today is claimed only where the direction
@@ -497,8 +530,7 @@ impl Rule for InsetPhysical {
     }
 
     fn check(&self, unit: &TextUnit) -> Vec<Diagnostic> {
-        if !script::has_arabic(&unit.text) || bidi::dominant_direction(&unit.text) != Direction::Rtl
-        {
+        if !script::has_arabic(&unit.text) || reads(unit) != Direction::Rtl {
             return Vec::new();
         }
         if unit
@@ -580,7 +612,7 @@ impl Rule for AlignmentUnset {
         }
         // Left-to-right text only in `alignment-end`'s second case: an end edge
         // that its direction repair is about to put on the other side.
-        let reads = bidi::dominant_direction(&unit.text);
+        let reads = reads(unit);
         if reads != Direction::Rtl && !moves_when_direction_is_corrected(unit) && !beside_the_arabic
         {
             return Vec::new();
@@ -656,8 +688,8 @@ fn wording(kind: UnitKind) -> (&'static str, &'static str, &'static str) {
 /// A container is a unit of its own kind: its text is the text it lays out,
 /// and its direction is its own — `a:tblPr/@rtl` for a table,
 /// `a:bodyPr/@rtlCol` for a text body in two or more columns — which decides
-/// which side the reader starts on. Judged from the letters, like a paragraph
-/// (ADR 0006). The paragraphs inside keep their own direction and alignment
+/// which side the reader starts on. Judged from its words, like a paragraph
+/// (ADR 0013). The paragraphs inside keep their own direction and alignment
 /// and stay the paragraph rules' business: DrawingML does not make a cell's
 /// or a column's text inherit the container's, so both have to be right, and
 /// both are reported separately.
@@ -692,8 +724,8 @@ impl Rule for ContainerDirection {
         if !script::has_arabic(&unit.text) {
             return Vec::new();
         }
-        let (subject, reads, consequence) = wording(unit.kind);
-        let expected = bidi::dominant_direction(&unit.text);
+        let (subject, reading, consequence) = wording(unit.kind);
+        let expected = reads(unit);
         let message = match unit.props.direction {
             // Whoever said it, a direction that agrees with the text is the
             // container laid out the way it reads (ADR 0007 §1, §4).
@@ -703,7 +735,7 @@ impl Rule for ContainerDirection {
                 return Vec::new();
             }
             Resolved::Explicit(declared) => {
-                format!("{subject} declared {declared} but {reads} {expected}; {consequence}")
+                format!("{subject} declared {declared} but {reading} {expected}; {consequence}")
             }
             // Left-to-right is what an undeclared container gets, and is right.
             Resolved::Unset | Resolved::Inherited(..) if expected == Direction::Ltr => {
@@ -714,7 +746,7 @@ impl Rule for ContainerDirection {
             // exactly as an absent one and at the severity an absent one
             // carries (ADR 0007 §1, §3).
             Resolved::Unset | Resolved::Inherited(..) => {
-                format!("{subject} declares no direction; {reads} {expected}, so {consequence}")
+                format!("{subject} declares no direction; {reading} {expected}, so {consequence}")
             }
         };
         vec![
@@ -738,7 +770,7 @@ impl Rule for ContainerDirection {
     }
 
     fn fix(&self, unit: &TextUnit) -> Option<Fix> {
-        Some(Fix::SetDirection(bidi::dominant_direction(&unit.text)))
+        Some(Fix::SetDirection(reads(unit)))
     }
 }
 
@@ -781,8 +813,7 @@ impl Rule for OrderReversed {
         let Some(origin) = &unit.props.reversed else {
             return Vec::new();
         };
-        if !script::has_arabic(&unit.text) || bidi::dominant_direction(&unit.text) != Direction::Rtl
-        {
+        if !script::has_arabic(&unit.text) || reads(unit) != Direction::Rtl {
             return Vec::new();
         }
         let (subject, _, _) = wording(unit.kind);
@@ -1298,14 +1329,167 @@ mod direction_tier_tests {
 
     #[test]
     fn mostly_arabic_decides_not_the_first_letter() {
-        // Opens with a Latin acronym, but is an Arabic sentence. Judged by
-        // counting letters it reads right-to-left, so an explicit LTR on it
-        // is a finding; judged by the first strong letter it would pass.
+        // Opens with a Latin acronym, but is an Arabic sentence. Judged by its
+        // words it reads right-to-left, so an explicit LTR on it is a finding;
+        // judged by the first strong letter it would pass.
         let found = DirectionMismatch.check(&unit(
             "GPS يعتمد عليه النظام في تتبّع الشحنات",
             Resolved::Explicit(Direction::Ltr),
         ));
         assert_eq!(found.len(), 1, "{found:#?}");
+    }
+}
+
+/// Text whose words do not settle which way it reads (ADR 0013).
+#[cfg(test)]
+mod open_reading_tests {
+    use super::*;
+    use crate::rules::Engine;
+    use crate::text::Properties;
+
+    /// Likelier left to right, and likelier right to left.
+    const LEANS_LTR: [&str; 2] = [
+        "Microsoft Teams للاجتماعات",
+        "Prepared by إدارة الاستراتيجية والتميز المؤسسي",
+    ];
+    const LEANS_RTL: [&str; 3] = [
+        "دليل Visual Studio Code",
+        "شغّل docker compose up",
+        "label: عنوان الصفحة الرئيسية",
+    ];
+    const CODE: &str = "    A->>B: طلب المصادقة من الخادم";
+    const TOOLS: &str = "Tool\nالاستخدام\nMicrosoft Teams\nالاجتماعات\nSharePoint\nالمستندات";
+
+    fn unit(text: &str, direction: Resolved<Direction>) -> TextUnit {
+        TextUnit::new("u1", text).with_props(Properties {
+            direction,
+            ..Default::default()
+        })
+    }
+
+    fn direction_findings(unit: &TextUnit) -> Vec<Diagnostic> {
+        [DirectionMismatch.check(unit), DirectionUnset.check(unit)].concat()
+    }
+
+    #[test]
+    fn a_direction_somebody_gave_it_stands() {
+        for text in LEANS_LTR.iter().chain(&LEANS_RTL) {
+            for stated in [
+                Resolved::Explicit(Direction::Rtl),
+                Resolved::Explicit(Direction::Ltr),
+                inherited(Direction::Rtl),
+            ] {
+                let u = unit(text, stated);
+                assert!(direction_findings(&u).is_empty(), "{u:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn with_none_it_is_a_warning_and_the_repair_is_the_likelier_one() {
+        let cases = LEANS_LTR
+            .iter()
+            .map(|text| (text, Direction::Ltr))
+            .chain(LEANS_RTL.iter().map(|text| (text, Direction::Rtl)));
+        for (text, likelier) in cases {
+            let u = unit(text, Resolved::Unset);
+            let found = direction_findings(&u);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert_eq!(found[0].rule.0, "direction-unset");
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert!(found[0].message.contains("do not settle"), "{found:#?}");
+            // Only a person can settle it, and not without the text.
+            assert_eq!(found[0].evidence.logical.as_deref(), Some(*text));
+            assert_eq!(DirectionUnset.fix(&u), Some(Fix::SetDirection(likelier)));
+            // And the repair is the end of it.
+            assert!(direction_findings(&unit(text, Resolved::Explicit(likelier))).is_empty());
+        }
+    }
+
+    #[test]
+    fn it_is_no_error_where_a_renderer_would_guess_the_other_way() {
+        // An invisible mark in front decides what auto-detection makes of the
+        // text and changes nothing about how its words read.
+        let text = format!("\u{200E}{}", LEANS_RTL[1]);
+        assert_eq!(bidi::auto_direction(&text), Direction::Ltr);
+        let found = direction_findings(&unit(&text, Resolved::Unset));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].rule.0, "direction-unset");
+        assert_eq!(found[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn a_templates_left_to_right_is_not_somebody_deciding() {
+        // Every template ships with one (ADR 0007), so text likelier to be
+        // Arabic is reported under it as it always was.
+        for text in LEANS_RTL {
+            let u = unit(text, inherited(Direction::Ltr));
+            let found = direction_findings(&u);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert_eq!(found[0].severity, Severity::Warning);
+            assert!(found[0].message.contains("likelier"), "{found:#?}");
+            assert!(found[0].evidence.inherited_from.is_some());
+            assert_eq!(
+                DirectionUnset.fix(&u),
+                Some(Fix::SetDirection(Direction::Rtl))
+            );
+        }
+        for text in LEANS_LTR {
+            let u = unit(text, inherited(Direction::Ltr));
+            assert!(direction_findings(&u).is_empty(), "{u:#?}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_code_declared_right_to_left_is_an_error() {
+        // Not open: the indent settles it, however long the label is.
+        let u = unit(CODE, Resolved::Explicit(Direction::Rtl));
+        let found = direction_findings(&u);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].severity, Severity::Error);
+        assert_eq!(
+            DirectionMismatch.fix(&u),
+            Some(Fix::SetDirection(Direction::Ltr))
+        );
+        assert!(direction_findings(&unit(CODE, Resolved::Explicit(Direction::Ltr))).is_empty());
+    }
+
+    #[test]
+    fn the_alignment_rules_take_the_direction_it_was_given() {
+        let rule = AlignmentEnd { align: false };
+        let mut u = unit(LEANS_LTR[0], Resolved::Explicit(Direction::Rtl));
+        u.props.alignment = Resolved::Explicit(Alignment::End);
+        // On the left, as any right-to-left text there is.
+        assert_eq!(rule.check(&u).len(), 1);
+        // On the right, where right-aligned English is.
+        u.props.direction = Resolved::Explicit(Direction::Ltr);
+        assert!(rule.check(&u).is_empty());
+    }
+
+    #[test]
+    fn a_table_keeps_the_column_order_it_has() {
+        let table = |direction| unit(TOOLS, direction).with_kind(UnitKind::Table);
+        for direction in [
+            Resolved::Explicit(Direction::Rtl),
+            Resolved::Explicit(Direction::Ltr),
+            inherited(Direction::Rtl),
+            inherited(Direction::Ltr),
+            // Left to right is what this one gets, and it opens on a Latin
+            // heading. Turning it round would be a guess.
+            Resolved::Unset,
+        ] {
+            let report = Engine::with_default_rules().audit(&[table(direction)]);
+            assert!(report.diagnostics.is_empty(), "{report:#?}");
+        }
+
+        // Boxes turned round on top of a stated direction cancel it, whatever
+        // is in them. With none stated, nothing says they are meant to run
+        // right to left.
+        let mut boxes = table(Resolved::Explicit(Direction::Rtl));
+        boxes.props.reversed = Some(Origin::new("page.html", "style@flex-direction"));
+        assert_eq!(OrderReversed.check(&boxes).len(), 1);
+        boxes.props.direction = Resolved::Unset;
+        assert!(OrderReversed.check(&boxes).is_empty());
     }
 }
 
@@ -1476,7 +1660,7 @@ mod alignment_end_tests {
             ] {
                 let u = unit(text, direction.clone(), alignment);
                 let fixes = unasked(&u);
-                let reads = bidi::dominant_direction(text);
+                let reads = reading::of_text(text).direction;
                 assert!(
                     fixes.contains(&Fix::SetDirection(reads)),
                     "{u:#?}\n{fixes:?}"
@@ -1510,7 +1694,7 @@ mod alignment_end_tests {
             .chain([Resolved::Unset])
         };
         for text in [ARABIC, ACRONYM_FIRST, ENGLISH_WITH_ARABIC, ARABIC_FIRST] {
-            let start = match bidi::dominant_direction(text) {
+            let start = match reading::of_text(text).direction {
                 Direction::Rtl => Alignment::Right,
                 Direction::Ltr => Alignment::Left,
             };

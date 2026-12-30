@@ -44,6 +44,16 @@ programmatically, or render the escaped form as `mirsam explain` does.
 
 `fixable: true` means a mechanical repair exists.
 
+**Which way a text reads is judged from its words, and the words do not always
+settle it.** `Microsoft Teams للاجتماعات` and `label: عنوان الصفحة` could belong to
+either language. A direction somebody declared for such a text stands, whichever
+it is, and nothing is reported. Do not read that silence as proof that the
+direction is right. Where nothing gives it a direction it is a `direction-unset`
+warning whose message says that the words do not settle it, and the repair writes
+the likelier one. Read `evidence.logical` before accepting that. For any text,
+`mirsam explain --format json` gives the answer as `dominant_direction` and
+`direction_settled` ([ADR 0013](docs/adr/0013-a-text-reads-the-way-its-words-do-or-is-left-open.md)).
+
 `evidence.inherited_from` names the part and property that supplied a value
 the unit did not state itself — `ppt/slideMasters/slideMaster1.xml
 bodyStyle/lvl2pPr@rtl`. It is present exactly when the finding is about an
@@ -433,7 +443,9 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first, then
 **Adding a rule** — implement `Rule` in `crates/mirsam-core/src/rules/`,
 register it in `Engine::build`. Nothing else changes. If its repair
 needs a choice the text cannot make, the choice is a `RepairOptions` field,
-not a CLI flag with logic behind it. A rule that needs to know something about
+not a CLI flag with logic behind it. A rule that needs to know which way a text
+reads asks `reading::of_unit`, and raises an error only where the answer is
+`settled`. A rule that needs to know something about
 the *machine* rather than the document takes a port instead, the way
 `rules/font.rs` takes a `FontSource` — `RepairOptions` is for authoring
 preferences, and putting a source there would make an audit's result depend on

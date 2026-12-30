@@ -38,7 +38,12 @@ pub fn resolve(text: &str, base: Direction) -> Order {
     Order { base, visual }
 }
 
-/// The natural base direction of `text`, per UAX#9 rule P2/P3.
+/// The natural base direction of `text`, per UAX#9 rule P2/P3: the direction of
+/// its first strong letter.
+///
+/// What a renderer does with text that declares nothing, and not what the text
+/// reads as. An Arabic sentence that opens on a Latin acronym comes out left to
+/// right here. [`crate::reading`] answers the other question.
 pub fn auto_direction(text: &str) -> Direction {
     let info = BidiInfo::new(text, None);
     match info.paragraphs.first() {
@@ -290,28 +295,6 @@ pub fn without(ranges: &[TextRange], taken: &[TextRange]) -> Vec<TextRange> {
     left
 }
 
-/// The direction the *bulk* of `text` is written in.
-///
-/// Distinct from [`auto_direction`], which follows UAX#9's first-strong rule.
-/// The two disagree exactly in the case that traps bilingual authors: a
-/// mostly-Arabic sentence opening with a Latin acronym is semantically RTL but
-/// auto-detects as LTR.
-pub fn dominant_direction(text: &str) -> Direction {
-    let (mut rtl, mut ltr) = (0usize, 0usize);
-    for c in text.chars() {
-        if crate::script::is_arabic_letter(c) {
-            rtl += 1;
-        } else if c.is_alphabetic() && c.is_ascii() {
-            ltr += 1;
-        }
-    }
-    if rtl > ltr {
-        Direction::Rtl
-    } else {
-        Direction::Ltr
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,13 +321,6 @@ mod tests {
         // A leading Latin acronym flips the auto-detected base — the classic
         // trap that makes bilingual paragraphs render wrongly.
         assert_eq!(auto_direction("GPS يعتمد عليه النظام"), Direction::Ltr);
-    }
-
-    #[test]
-    fn dominant_direction_ignores_the_first_strong_trap() {
-        let text = "GPS يعتمد عليه النظام في تحديد المواقع";
-        assert_eq!(auto_direction(text), Direction::Ltr);
-        assert_eq!(dominant_direction(text), Direction::Rtl);
     }
 
     #[test]
