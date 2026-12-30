@@ -475,6 +475,32 @@ fn a_shared_string_is_resolved_and_its_runs_are_one_string() {
 }
 
 #[test]
+fn an_escaped_character_is_part_of_a_cells_text_wherever_the_text_is_stored() {
+    // `<` and `&` cannot be written any other way, and Excel may write any
+    // letter as a number. Each arrives as an event of its own.
+    const WRITTEN: &str = "R&amp;D &lt;2026&gt; &#x627;&#x644;&#1593;نوان";
+    let strings = format!(
+        r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>{WRITTEN}</t></si></sst>"#
+    );
+    let sheet = format!(
+        r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>{WRITTEN}</t></is></c><c r="C1" t="str"><f>A1</f><v>&#x627;&#x644;</v></c></row></sheetData>"#
+    );
+    let (_book, units, unread) = read(&Parts {
+        sheet: &sheet,
+        strings: &strings,
+        ..Parts::default()
+    });
+
+    let cells: Vec<&str> = units
+        .iter()
+        .filter(|u| u.kind == UnitKind::Paragraph)
+        .map(|u| u.text.as_str())
+        .collect();
+    assert_eq!(cells, ["R&D <2026> العنوان"; 2]);
+    assert_eq!(unread, ["Q4!C1"], "a formula whose result is Arabic");
+}
+
+#[test]
 fn a_phonetic_guide_is_not_part_of_the_text() {
     let strings = r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>المؤشر</t><rPh sb="0" eb="1"><t>ignored</t></rPh></si></sst>"#;
     let sheet = r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>"#;
@@ -723,6 +749,37 @@ fn a_shared_string_repair_appends_a_string_and_leaves_the_original_for_the_cells
     assert!(
         sheet.contains(r#"<c r="B1" t="s"><v>0</v></c>"#),
         "the other cell was repointed: {sheet}"
+    );
+}
+
+#[test]
+fn a_text_repair_beside_an_escaped_character_removes_the_padding_and_no_letter() {
+    // The offsets are the reader's and the deletion is the writer's, so both
+    // have to count the brackets. When only the writer did, this deleted the
+    // last letter of the word and left some of the padding.
+    let strings = r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>العنوان &lt;الجديد&gt; المعدل\u{0640}\u{0640}\u{0640}</t></si></sst>"#
+        .replace("\\u{0640}", "\u{0640}");
+    let parts = Parts {
+        sheet: r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>"#,
+        strings: &strings,
+        ..Parts::default()
+    };
+    let (_book, units, _) = read(&parts);
+    let padding: Vec<usize> = only(&units, UnitKind::Paragraph)
+        .text
+        .match_indices('\u{0640}')
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(padding.len(), 3);
+
+    let (_book, package) = repair(
+        &parts,
+        &[Repair::new(&unit(1), Fix::RemoveTatweel(padding))],
+    );
+    let out = package.read_text("xl/sharedStrings.xml").unwrap();
+    assert!(
+        out.contains("<si><t>العنوان &lt;الجديد&gt; المعدل</t></si>"),
+        "{out}"
     );
 }
 

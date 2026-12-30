@@ -100,6 +100,20 @@ pub(crate) fn unescaped(text: &quick_xml::events::BytesText<'_>) -> String {
     }
 }
 
+/// One reference event's characters: `&lt;`, or a letter written as `&#x645;`.
+///
+/// The parser reports these apart from the text around them, so a reader that
+/// takes only text events loses them. The string is then short of the one the
+/// writer counts, and a repair's offsets fall on the wrong letters.
+pub(crate) fn dereferenced(reference: &quick_xml::events::BytesRef<'_>) -> String {
+    let name: &str = reference;
+    let raw = format!("&{name};");
+    match quick_xml::escape::unescape(&raw) {
+        Ok(decoded) => decoded.into_owned(),
+        Err(_) => raw,
+    }
+}
+
 /// Whether an `apply*` flag permits the formatting written beside it.
 ///
 /// Absent means yes; see the module documentation for why the asymmetry runs
@@ -583,6 +597,11 @@ impl Workbook {
                 Ok(Event::Text(text)) if in_text => {
                     if let Some(current) = current.as_mut() {
                         current.push_str(&unescaped(&text));
+                    }
+                }
+                Ok(Event::GeneralRef(reference)) if in_text => {
+                    if let Some(current) = current.as_mut() {
+                        current.push_str(&dereferenced(&reference));
                     }
                 }
                 _ => {}

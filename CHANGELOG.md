@@ -738,6 +738,13 @@ extraction is next. See [`docs/PLAN.md`](docs/PLAN.md) and
 
 ### Fixed
 
+- **`repair` could delete letters from an Excel cell.** `&`, `<`, `>` and any
+  letter stored as a number were left out of a cell's text as it was read, and the
+  writer counted them. In a cell with one of those ahead of a bidi control or a
+  padding tatweel, `repair` removed the wrong characters and could report the
+  result clean. Removing controls needs no flag, so a plain `repair` did it. Both
+  sides count the same text now. The audit also missed Arabic that a workbook
+  stores as numbers, and reads it now.
 - **Correct text was blocked for opening on a word of the other script.** An
   Arabic sentence beginning with "GPS" was a `direction-mismatch` error when its
   right-to-left direction came from a Word style, a slide master or the page
