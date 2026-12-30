@@ -38,6 +38,7 @@ use super::direction::judged_direction;
 use crate::bidi;
 use crate::diagnostic::{Diagnostic, Evidence, RuleId, Severity};
 use crate::fix::Fix;
+use crate::reading;
 use crate::script;
 use crate::text::{Direction, Span, SpanBidi, TextRange, TextUnit};
 
@@ -253,9 +254,9 @@ fn marked(unit: &TextUnit) -> (Vec<&Span>, Vec<TextRange>) {
 
 /// The direction the paragraph runs in, or will once the direction rules have
 /// been answered. Those judge only text with Arabic in it.
-fn settled_direction(unit: &TextUnit) -> Direction {
+fn repaired_direction(unit: &TextUnit) -> Direction {
     if script::has_arabic(&unit.text) {
-        bidi::dominant_direction(&unit.text)
+        reading::of_unit(unit).direction
     } else {
         let declared = unit.props.direction.effective().copied();
         declared.unwrap_or(Direction::Ltr)
@@ -265,7 +266,7 @@ fn settled_direction(unit: &TextUnit) -> Direction {
 impl RunDirection {
     fn phrases(unit: &TextUnit) -> Vec<TextRange> {
         let (_, marked) = marked(unit);
-        bidi::phrases_broken_by_marking(&unit.text, settled_direction(unit), &marked)
+        bidi::phrases_broken_by_marking(&unit.text, repaired_direction(unit), &marked)
     }
 }
 
@@ -284,7 +285,7 @@ impl Rule for RunDirection {
             return Vec::new();
         }
         let (spans, marked) = marked(unit);
-        let base = settled_direction(unit);
+        let base = repaired_direction(unit);
         let declared = bidi::resolve_marked(&unit.text, base, &marked);
         let expected = bidi::resolve_marked(&unit.text, base, &bidi::without(&marked, &phrases));
         if declared.visual == expected.visual {
@@ -662,6 +663,12 @@ mod tests {
         // whatever it is marked, because the pieces are laid out left to right.
         let english = "Revenue for قطاع الطاقة rose in the fourth quarter";
         let unit = marked_runs(english, &[english]);
+        assert!(RunDirection.check(&unit).is_empty());
+        // Text whose words leave it open keeps the direction it was given.
+        let open = "Microsoft Teams للاجتماعات";
+        let mut unit = marked_runs(open, &[open]);
+        assert_eq!(RunDirection.check(&unit).len(), 1);
+        unit.props.direction = Resolved::Explicit(Direction::Ltr);
         assert!(RunDirection.check(&unit).is_empty());
     }
 

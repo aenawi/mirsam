@@ -122,6 +122,23 @@ fn rules_and_explain_exit_zero() {
     assert_eq!(run(&["explain", "GPS يعتمد عليه النظام"]).code, exit::OK);
 }
 
+#[test]
+fn explain_says_which_way_a_text_reads_and_whether_that_is_settled() {
+    for (text, direction, settled) in [
+        ("GPS يعتمد عليه النظام", "rtl", true),
+        ("Microsoft Teams للاجتماعات", "ltr", false),
+    ] {
+        let out = run(&["explain", text, "--format", "json"]);
+        assert_eq!(out.code, exit::OK, "stderr:\n{}", out.stderr);
+        let json = parse_json(&out);
+        assert_eq!(json["dominant_direction"], direction, "{text}");
+        assert_eq!(json["direction_settled"], settled, "{text}");
+
+        let doubt = run(&["explain", text]).stdout.contains("do not settle it");
+        assert_eq!(doubt, !settled, "{text}");
+    }
+}
+
 // ------------------------------------------------------------------ exit 1
 
 #[test]

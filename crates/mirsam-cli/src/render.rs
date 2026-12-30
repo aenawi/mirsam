@@ -4,7 +4,7 @@
 //! scrape the human output, and a human should never be handed raw JSON.
 
 use mirsam_core::{
-    Direction, Engine, Repair, RepairOptions, Report, Severity, TextUnit, UnitId, bidi,
+    Direction, Engine, Repair, RepairOptions, Report, Severity, TextUnit, UnitId, bidi, reading,
 };
 use serde_json::json;
 use std::path::Path;
@@ -28,7 +28,7 @@ pub fn rules(engine: &Engine, as_json: bool) {
 }
 
 pub fn explain(text: &str, as_json: bool) {
-    let dominant = bidi::dominant_direction(text);
+    let reading = reading::of_text(text);
     let auto = bidi::auto_direction(text);
     let rtl = bidi::resolve(text, Direction::Rtl);
     let ltr = bidi::resolve(text, Direction::Ltr);
@@ -39,7 +39,8 @@ pub fn explain(text: &str, as_json: bool) {
             "{}",
             serde_json::to_string_pretty(&json!({
                 "logical": text,
-                "dominant_direction": dominant.to_string(),
+                "dominant_direction": reading.direction.to_string(),
+                "direction_settled": reading.settled,
                 "auto_direction": auto.to_string(),
                 "order_differs": differs,
                 "visual": { "rtl": rtl.visual, "ltr": ltr.visual },
@@ -50,7 +51,14 @@ pub fn explain(text: &str, as_json: bool) {
     }
 
     println!("logical text      {text}");
-    println!("dominant direction {dominant}");
+    if reading.settled {
+        println!("reads as           {}", reading.direction);
+    } else {
+        println!(
+            "reads as           probably {}; the words do not settle it",
+            reading.direction
+        );
+    }
     println!("auto-detected      {auto}");
     println!(
         "base direction     {}",

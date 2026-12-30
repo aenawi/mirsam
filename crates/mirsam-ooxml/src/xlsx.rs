@@ -95,7 +95,7 @@
 use crate::package::{Edits, Package};
 use crate::sheet::{self, Inherited, SheetPlan, Strings, StyleTable};
 use crate::token::is_true;
-use crate::workbook::{SHARED_STRINGS, STYLES, Sheet, Workbook, unescaped};
+use crate::workbook::{SHARED_STRINGS, STYLES, Sheet, Workbook, dereferenced, unescaped};
 use mirsam_core::bidi;
 use mirsam_core::error::{Error, Result};
 use mirsam_core::fix::{Fix, Repair};
@@ -207,6 +207,17 @@ struct CellScan {
     column: usize,
 }
 
+impl CellScan {
+    /// Add characters to the part of the cell that is being read, if either is.
+    fn append(&mut self, text: &str, in_value: bool, in_text: bool) {
+        if in_value {
+            self.value.push_str(text);
+        } else if in_text {
+            self.inline.push_str(text);
+        }
+    }
+}
+
 /// One cell that produced text.
 struct Cell {
     index: usize,
@@ -315,12 +326,12 @@ fn scan_sheet(name: &str, xml: &str, workbook: &Workbook) -> Result<SheetScan> {
             },
             Event::Text(text) => {
                 if let Some(cell) = open.as_mut() {
-                    let decoded = unescaped(text);
-                    if in_value {
-                        cell.value.push_str(&decoded);
-                    } else if in_text {
-                        cell.inline.push_str(&decoded);
-                    }
+                    cell.append(&unescaped(text), in_value, in_text);
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if let Some(cell) = open.as_mut() {
+                    cell.append(&dereferenced(reference), in_value, in_text);
                 }
             }
             _ => {}

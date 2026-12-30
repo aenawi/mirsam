@@ -12,11 +12,11 @@
     },
     "strict": false,
     "summary": {
-      "arabic_units": 23,
+      "arabic_units": 30,
       "errors": 0,
-      "mixed_units": 6,
+      "mixed_units": 10,
       "notes": 0,
-      "units_scanned": 28,
+      "units_scanned": 38,
       "warnings": 0
     }
   },
@@ -32,22 +32,22 @@
     "after": {
       "diagnostics": [],
       "summary": {
-        "arabic_units": 23,
+        "arabic_units": 30,
         "errors": 0,
-        "mixed_units": 6,
+        "mixed_units": 10,
         "notes": 0,
-        "units_scanned": 28,
+        "units_scanned": 38,
         "warnings": 0
       }
     },
     "before": {
       "diagnostics": [],
       "summary": {
-        "arabic_units": 23,
+        "arabic_units": 30,
         "errors": 0,
-        "mixed_units": 6,
+        "mixed_units": 10,
         "notes": 0,
-        "units_scanned": 28,
+        "units_scanned": 38,
         "warnings": 0
       }
     },

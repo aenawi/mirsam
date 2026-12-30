@@ -11,7 +11,7 @@
 //! so that every format reaches the same one.
 
 use crate::text::{Alignment, Direction, TextUnit};
-use crate::{bidi, script};
+use crate::{reading, script};
 
 /// The edge the right-to-left text among `cells` is laid out at: `Start`,
 /// `End`, or `None` where there is no such text or it does not agree.
@@ -25,8 +25,7 @@ use crate::{bidi, script};
 pub fn shared_edge<'a>(cells: impl IntoIterator<Item = &'a TextUnit>) -> Option<Alignment> {
     let mut shared = None;
     for cell in cells {
-        if !script::has_arabic(&cell.text) || bidi::dominant_direction(&cell.text) != Direction::Rtl
-        {
+        if !script::has_arabic(&cell.text) || reading::of_unit(cell).direction != Direction::Rtl {
             continue;
         }
         let edge = match cell.props.alignment.effective() {
@@ -138,6 +137,18 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn arabic_with_a_long_name_in_it_takes_part() {
+        // More of it is Latin, and it was set right to left all the same.
+        assert_eq!(
+            shared_edge(&[
+                rtl(ARABIC, Alignment::End),
+                rtl("دليل Visual Studio Code", Alignment::Start),
+            ]),
+            None
+        );
     }
 
     #[test]

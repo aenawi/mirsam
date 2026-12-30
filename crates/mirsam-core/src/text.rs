@@ -484,7 +484,8 @@ impl fmt::Display for Location {
 /// *container*: something whose own direction decides which side its contents
 /// start on, while the paragraphs inside it keep their own direction and
 /// alignment and remain units in their own right. A container's text is the
-/// text it lays out, so the same "mostly Arabic" judgement applies (ADR 0006).
+/// text it lays out, a line to each piece, and which way it reads is judged from
+/// that ([`crate::reading`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]

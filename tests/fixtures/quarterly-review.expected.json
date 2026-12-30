@@ -46,6 +46,25 @@
       {
         "evidence": {
           "inherited_from": null,
+          "logical": "    A->>B: طلب المصادقة من الخادم",
+          "offenders": [],
+          "visual_declared": "مداخلا نم ةقداصملا بلط :A->>B    ",
+          "visual_expected": "    A->>B: مداخلا نم ةقداصملا بلط"
+        },
+        "fixable": true,
+        "location": {
+          "container": null,
+          "paragraph": 27,
+          "part": "word/document.xml"
+        },
+        "message": "renders as rtl but reads as ltr; visual order differs from the logical text",
+        "rule": "direction-mismatch",
+        "severity": "error",
+        "unit": "word/document.xml#p27"
+      },
+      {
+        "evidence": {
+          "inherited_from": null,
           "logical": "ﺍﻟﺘﻘﺮﻳﺮ ﺍﻟﻔﺼﻠﻲ",
           "offenders": [
             "U+FE8D",
@@ -469,11 +488,11 @@
     },
     "strict": false,
     "summary": {
-      "arabic_units": 23,
-      "errors": 3,
-      "mixed_units": 5,
+      "arabic_units": 24,
+      "errors": 4,
+      "mixed_units": 6,
       "notes": 5,
-      "units_scanned": 29,
+      "units_scanned": 30,
       "warnings": 15
     }
   },
@@ -546,7 +565,9 @@
       "-<w:jc w:val=\"right\"/>",
       "+<w:jc w:val=\"start\"/>",
       "-<w:jc w:val=\"right\"/>",
-      "+<w:jc w:val=\"start\"/>"
+      "+<w:jc w:val=\"start\"/>",
+      "-<w:bidi w:val=\"1\"/>",
+      "+<w:bidi w:val=\"0\"/>"
     ]
   },
   "document": "quarterly-review.docx",
@@ -560,11 +581,11 @@
     "after": {
       "diagnostics": [],
       "summary": {
-        "arabic_units": 24,
+        "arabic_units": 25,
         "errors": 0,
-        "mixed_units": 5,
+        "mixed_units": 6,
         "notes": 0,
-        "units_scanned": 29,
+        "units_scanned": 30,
         "warnings": 0
       }
     },
@@ -610,6 +631,25 @@
           "rule": "direction-mismatch",
           "severity": "error",
           "unit": "word/document.xml#p3"
+        },
+        {
+          "evidence": {
+            "inherited_from": null,
+            "logical": "    A->>B: طلب المصادقة من الخادم",
+            "offenders": [],
+            "visual_declared": "مداخلا نم ةقداصملا بلط :A->>B    ",
+            "visual_expected": "    A->>B: مداخلا نم ةقداصملا بلط"
+          },
+          "fixable": true,
+          "location": {
+            "container": null,
+            "paragraph": 27,
+            "part": "word/document.xml"
+          },
+          "message": "renders as rtl but reads as ltr; visual order differs from the logical text",
+          "rule": "direction-mismatch",
+          "severity": "error",
+          "unit": "word/document.xml#p27"
         },
         {
           "evidence": {
@@ -1028,11 +1068,11 @@
         }
       ],
       "summary": {
-        "arabic_units": 23,
-        "errors": 3,
-        "mixed_units": 5,
+        "arabic_units": 24,
+        "errors": 4,
+        "mixed_units": 6,
         "notes": 5,
-        "units_scanned": 29,
+        "units_scanned": 30,
         "warnings": 15
       }
     },
@@ -1229,6 +1269,13 @@
             "value": "start"
           },
           "unit": "word/document.xml#p26"
+        },
+        {
+          "fix": {
+            "kind": "set_direction",
+            "value": "ltr"
+          },
+          "unit": "word/document.xml#p27"
         }
       ],
       "skipped": []

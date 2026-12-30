@@ -36,7 +36,7 @@ string and reports a defect only when the resolved visual order is wrong:
 ```console
 $ mirsam explain "GPS يعتمد عليه النظام"
 logical text      GPS يعتمد عليه النظام
-dominant direction rtl
+reads as           rtl
 auto-detected      ltr
 base direction     changes the rendering — declaring it is required
   as rtl           \u{0645}\u{0627}\u{0638}\u{0646}\u{0644}\u{0627} \u{0647}\u{064A}\u{0644}\u{0639} \u{062F}\u{0645}\u{062A}\u{0639}\u{064A} GPS

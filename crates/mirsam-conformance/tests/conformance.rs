@@ -64,6 +64,23 @@ const ENGLISH: &str = "Performance rose in the fourth quarter";
 const ACRONYM_FIRST: &str = "GPS يعتمد عليه النظام في تتبّع الشحنات";
 const ARABIC_FIRST: &str = "قطاع الطاقة revenue rose in the fourth quarter";
 
+/// Arabic in which the English is longer than the Arabic, and code in which the
+/// Arabic is longer than the code. Counting letters gets every one of them
+/// wrong, and somebody who declared the direction each of them has here was
+/// right to.
+const LONG_NAMES: [&str; 5] = [
+    "تكامل PostgreSQL",
+    "3.2 الربط مع Salesforce وHubSpot",
+    "استخدام Google Cloud Platform",
+    "شغّل docker compose up",
+    "Microsoft Teams للاجتماعات",
+];
+const LONG_LABELS: [&str; 3] = [
+    "A->>B: طلب المصادقة من الخادم",
+    "label: عنوان الصفحة الرئيسية",
+    "print(\"تمت العملية بنجاح\")",
+];
+
 // ------------------------------------------------------- the shared situation
 
 /// One paragraph, stated in the shared model rather than in either format's
@@ -2131,6 +2148,81 @@ fn correctly_marked_arabic_is_silent_in_every_format() {
         agree_on(&Document::one(Paragraph::correct_arabic())),
         Vec::<&str>::new()
     );
+}
+
+#[test]
+fn a_correct_direction_is_silent_in_every_format_however_long_the_words_are() {
+    // ADR 0013. A product name counts once, whatever its length, and where the
+    // words do not settle which way a text reads, the direction somebody gave it
+    // is not one a rule may call wrong.
+    for (texts, direction) in [
+        (&LONG_NAMES[..], Direction::Rtl),
+        (&LONG_LABELS[..], Direction::Ltr),
+    ] {
+        for text in texts {
+            let stated = Paragraph::correct_arabic()
+                .saying(text)
+                .direction(direction);
+            assert_eq!(
+                agree_on(&Document::one(stated)),
+                Vec::<&str>::new(),
+                "{text}"
+            );
+        }
+    }
+    // Right to left counts wherever it comes from. Left to right has to be said
+    // on the paragraph, because every template says it (ADR 0007).
+    for text in LONG_NAMES {
+        let inherited = Paragraph::of(text).language("ar-SA").complex_font("Dubai");
+        let chain = Chain::stating(Direction::Rtl).and_alignment(Alignment::Center);
+        assert_eq!(
+            agree_on(&Document::one(inherited).under(chain)),
+            Vec::<&str>::new(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn text_the_words_leave_open_is_a_warning_where_nothing_states_its_direction() {
+    // Fragile and not broken: nothing says which way it runs, and nobody can
+    // prove that the renderer's guess is the wrong one.
+    for text in ["Microsoft Teams للاجتماعات", "label: عنوان الصفحة الرئيسية"]
+    {
+        let doc = Document::one(
+            Paragraph::of(text)
+                .alignment(Alignment::Center)
+                .language("ar-SA")
+                .complex_font("Dubai"),
+        );
+        assert_eq!(agree_on(&doc), ["direction-unset"], "{text}");
+        for reading in read_all(&doc) {
+            let report = Engine::with_default_rules().audit(&reading.units);
+            assert_eq!(
+                report.diagnostics[0].severity,
+                Severity::Warning,
+                "{}: {text}",
+                reading.format
+            );
+        }
+    }
+}
+
+#[test]
+fn an_arabic_table_full_of_english_names_keeps_its_column_order_in_every_format() {
+    for cells in [
+        // The identifiers hold three times the letters of the headings.
+        &["الحقل", "القيمة", "customer_reference", "varchar(255)"][..],
+        // English in the first heading, and more English words than Arabic.
+        &["Tool", "الاستخدام", "Microsoft Teams", "الاجتماعات"],
+    ] {
+        let table = Table::of(cells).direction(Direction::Rtl).correct_cells();
+        assert_eq!(
+            agree_on(&Document::default().with_table(table)),
+            Vec::<&str>::new(),
+            "{cells:?}"
+        );
+    }
 }
 
 #[test]
